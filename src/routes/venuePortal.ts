@@ -11,6 +11,9 @@ import {
   TablePaymentType,
   TableStatus,
   UserRole,
+  VenueStaffRole,
+  MeetupStatus,
+  MeetupRegistrationStatus,
 } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
@@ -27,6 +30,7 @@ import {
 } from "../lib/tableUnderfill";
 import {
   requireAuth,
+  requireMinVenueStaffRole,
   requireRoles,
   requireVenueAccess,
   type AuthedRequest,
@@ -43,13 +47,32 @@ venueRouter.get("/access-check", requireVenueAccess("query", "venueId"), (
   req: AuthedRequest,
   res,
 ) => {
+  const venueId = String(req.query.venueId);
+  const staffRole =
+    req.role === UserRole.ADMIN
+      ? VenueStaffRole.OWNER
+      : req.venueStaffRoles?.[venueId] ?? null;
   res.json({
     ok: true,
     surface: "venue",
     userId: req.userId,
     role: req.role,
-    venueId: String(req.query.venueId),
+    venueId,
     venueIds: req.venueIds ?? [],
+    staffRole,
+    capabilities: {
+      tonight: true,
+      door: true,
+      support: true,
+      nights:
+        req.role === UserRole.ADMIN ||
+        staffRole === VenueStaffRole.OWNER ||
+        staffRole === VenueStaffRole.MANAGER,
+      menus:
+        req.role === UserRole.ADMIN ||
+        staffRole === VenueStaffRole.OWNER ||
+        staffRole === VenueStaffRole.MANAGER,
+    },
   });
 });
 
@@ -163,6 +186,7 @@ venueRouter.get(
 venueRouter.post(
   "/:venueId/menus",
   requireVenueAccess("params", "venueId"),
+  requireMinVenueStaffRole(VenueStaffRole.MANAGER),
   validateBody(menuCreateSchema),
   async (req, res, next) => {
     try {
@@ -195,6 +219,7 @@ venueRouter.post(
 venueRouter.patch(
   "/:venueId/menus/:menuId",
   requireVenueAccess("params", "venueId"),
+  requireMinVenueStaffRole(VenueStaffRole.MANAGER),
   validateBody(menuPatchSchema),
   async (req, res, next) => {
     try {
@@ -333,6 +358,7 @@ venueRouter.get(
 venueRouter.post(
   "/:venueId/tables",
   requireVenueAccess("params", "venueId"),
+  requireMinVenueStaffRole(VenueStaffRole.MANAGER),
   validateBody(tableCreateSchema),
   async (req, res, next) => {
     try {
@@ -385,6 +411,7 @@ venueRouter.post(
 venueRouter.patch(
   "/:venueId/tables/:tableId",
   requireVenueAccess("params", "venueId"),
+  requireMinVenueStaffRole(VenueStaffRole.MANAGER),
   validateBody(tablePatchSchema),
   async (req, res, next) => {
     try {
@@ -562,6 +589,125 @@ venueRouter.get(
               }
             : null,
         })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+venueRouter.get(
+  "/:venueId/meetups",
+  requireVenueAccess("params", "venueId"),
+  async (req, res, next) => {
+    try {
+      const venueId = String(req.params.venueId);
+      const meetups = await prisma.meetup.findMany({
+        where: {
+          venueId,
+          status: {
+            in: [
+              MeetupStatus.PUBLISHED,
+              MeetupStatus.UNPUBLISHED,
+              MeetupStatus.COMPLETED,
+            ],
+          },
+        },
+        orderBy: { startsAt: "asc" },
+        include: {
+          group: { select: { id: true, name: true } },
+          registrations: {
+            where: {
+              status: {
+                in: [
+                  MeetupRegistrationStatus.CONFIRMED,
+                  MeetupRegistrationStatus.ATTENDED,
+                  MeetupRegistrationStatus.PENDING_PAYMENT,
+                ],
+              },
+            },
+            select: { status: true, seats: true },
+          },
+        },
+        take: 100,
+      });
+      const { seatsHoldingMeetup } = await import("../lib/meetupLifecycle");
+      res.json({
+        ok: true,
+        meetups: meetups.map((m) => ({
+          id: m.id,
+          title: m.title,
+          kind: m.kind,
+          status: m.status,
+          startsAt: m.startsAt,
+          capacity: m.capacity,
+          seatsTaken: seatsHoldingMeetup(m.registrations),
+          publicLocation: m.publicLocation,
+          group: m.group,
+        })),
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+venueRouter.get(
+  "/:venueId/meetups/:meetupId",
+  requireVenueAccess("params", "venueId"),
+  async (req, res, next) => {
+    try {
+      const venueId = String(req.params.venueId);
+      const meetupId = String(req.params.meetupId);
+      const meetup = await prisma.meetup.findFirst({
+        where: { id: meetupId, venueId },
+        include: {
+          group: { select: { id: true, name: true } },
+          registrations: {
+            where: {
+              status: {
+                in: [
+                  MeetupRegistrationStatus.CONFIRMED,
+                  MeetupRegistrationStatus.ATTENDED,
+                  MeetupRegistrationStatus.NO_SHOW,
+                ],
+              },
+            },
+            include: {
+              user: {
+                select: {
+                  id: true,
+                  firstName: true,
+                  fullName: true,
+                  phone: true,
+                },
+              },
+            },
+            orderBy: { createdAt: "asc" },
+          },
+        },
+      });
+      if (!meetup) throw new AppError("Meetup not found", 404);
+      res.json({
+        ok: true,
+        meetup: {
+          id: meetup.id,
+          title: meetup.title,
+          kind: meetup.kind,
+          status: meetup.status,
+          startsAt: meetup.startsAt,
+          capacity: meetup.capacity,
+          publicLocation: meetup.publicLocation,
+          exactLocation: meetup.exactLocation,
+          group: meetup.group,
+          attendees: meetup.registrations.map((r) => ({
+            id: r.id,
+            status: r.status,
+            checkInCode: r.checkInCode,
+            checkedInAt: r.checkedInAt,
+            user: r.user,
+          })),
+        },
       });
     } catch (err) {
       next(err);

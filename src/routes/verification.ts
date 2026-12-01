@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { IdDocumentType, VerificationStatus } from "@prisma/client";
 import { z } from "zod";
+import { kycAutoApproveEnabled } from "../config/env";
 import { prisma } from "../lib/prisma";
 import { requireAuth, type AuthedRequest } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
@@ -62,22 +63,33 @@ verificationRouter.post(
         throw new AppError("Submit ID photo before selfie", 400);
       }
 
+      const autoApprove = kycAutoApproveEnabled();
+      const nextStatus = autoApprove
+        ? VerificationStatus.APPROVED
+        : VerificationStatus.SUBMITTED;
+
       const updated = await prisma.identityVerification.update({
         where: { id: latest.id },
         data: {
           selfieUrl: body.selfieUrl,
-          status: VerificationStatus.APPROVED,
-          reviewedAt: new Date(),
-          notes: "Auto-approved in development stub",
+          status: nextStatus,
+          reviewedAt: autoApprove ? new Date() : null,
+          notes: autoApprove
+            ? "Auto-approved in development stub"
+            : "Awaiting review — production KYC does not auto-approve",
         },
       });
 
       await prisma.user.update({
         where: { id: req.userId },
-        data: { verificationStatus: VerificationStatus.APPROVED },
+        data: { verificationStatus: nextStatus },
       });
 
-      res.json({ ok: true, verification: updated });
+      res.json({
+        ok: true,
+        verification: updated,
+        autoApproved: autoApprove,
+      });
     } catch (err) {
       next(err);
     }

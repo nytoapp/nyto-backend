@@ -2,9 +2,11 @@ import { Router } from "express";
 import {
   BookingStatus,
   BookingType,
+  NytoTableType,
   PaymentMethod,
   PaymentProvider,
   PaymentStatus,
+  VerificationStatus,
 } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
@@ -20,12 +22,13 @@ import { moneyFor } from "../lib/pricing";
 import { getBookingReveal } from "../lib/tableReveal";
 import { lockSupperTableForInventory } from "../lib/tableInventoryLock";
 import {
+  assertRazorpayPaymentMatchesOrder,
   createRazorpayOrder,
   isRazorpayConfigured,
   paymentMode,
   verifyRazorpayPaymentSignature,
 } from "../lib/razorpay";
-import { env } from "../config/env";
+import { env, stubPayAllowed } from "../config/env";
 import { requireAuth, type AuthedRequest } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
 import { validateBody } from "../middleware/validate";
@@ -115,6 +118,7 @@ bookingsRouter.post(
           interests: true,
           socialEnergy: true,
           conversationStyle: true,
+          verificationStatus: true,
         },
       });
 
@@ -130,6 +134,25 @@ bookingsRouter.post(
           }
 
           await expireStalePendingHolds({ tableId: body.tableId, tx });
+
+          const existingOpen = await tx.booking.findFirst({
+            where: {
+              userId,
+              tableId: body.tableId,
+              status: {
+                in: [BookingStatus.PENDING_PAYMENT, BookingStatus.CONFIRMED],
+              },
+            },
+            select: { id: true, status: true },
+          });
+          if (existingOpen) {
+            throw new AppError(
+              existingOpen.status === BookingStatus.CONFIRMED
+                ? "You already have a confirmed booking on this table"
+                : "You already have a pending booking on this table",
+              409,
+            );
+          }
 
           const table = await tx.supperTable.findUnique({
             where: { id: body.tableId },
@@ -157,6 +180,15 @@ bookingsRouter.post(
           if (!table) throw new AppError("Table not found", 404);
           if (!table.venue.isActive) {
             throw new AppError("This venue is not accepting bookings", 403);
+          }
+          if (
+            table.tableType === NytoTableType.WOMEN_LED &&
+            user?.verificationStatus !== VerificationStatus.APPROVED
+          ) {
+            throw new AppError(
+              "Women-Led tables require verified identity before booking",
+              403,
+            );
           }
           if (!isOpenForNewSeats(table.status)) {
             throw new AppError("This table is not open for booking");
@@ -355,6 +387,21 @@ bookingsRouter.post(
       });
       if (!valid) throw new AppError("Invalid payment signature", 400);
 
+      const payable = await assertPayableBooking(id, req.userId!);
+      const money = moneyFor(payable.table.seatPrice, payable.seatsBooked);
+      try {
+        await assertRazorpayPaymentMatchesOrder({
+          orderId: body.razorpay_order_id,
+          paymentId: body.razorpay_payment_id,
+          expectedAmountInr: money.total,
+        });
+      } catch (err) {
+        throw new AppError(
+          err instanceof Error ? err.message : "Razorpay payment mismatch",
+          400,
+        );
+      }
+
       const captured = await captureBookingPayment({
         bookingId: id,
         userId: req.userId!,
@@ -378,8 +425,8 @@ bookingsRouter.post(
 );
 
 /**
- * Dev stub payment — only when Razorpay keys are missing.
- * Never available once Razorpay is configured.
+ * Dev stub payment — only when Razorpay keys are missing AND stub pay is allowed.
+ * Never available in production. Opt in with ALLOW_STUB_PAY=true.
  */
 bookingsRouter.post(
   "/:id/pay",
@@ -390,6 +437,12 @@ bookingsRouter.post(
         throw new AppError(
           "Use Razorpay checkout (/razorpay/order + /razorpay/confirm)",
           400,
+        );
+      }
+      if (!stubPayAllowed()) {
+        throw new AppError(
+          "Stub payment is disabled. Configure Razorpay or set ALLOW_STUB_PAY=true for local development.",
+          503,
         );
       }
 
