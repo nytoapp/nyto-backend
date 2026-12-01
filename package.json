@@ -13,7 +13,9 @@
     "seed": "tsx src/seed.ts",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:meetups": "vitest run src/lib/meetupLifecycle.test.ts src/routes/meetups.api.test.ts",
     "test:e2e": "tsx scripts/e2e-cross-surface.ts",
+    "test:e2e:meetups": "tsx scripts/e2e-meetups.ts",
     "typecheck": "tsc --noEmit"
   },
   "keywords": [

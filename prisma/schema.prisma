@@ -166,6 +166,27 @@ enum SupportStatus {
   RESOLVED
 }
 
+enum MeetupKind {
+  FREE
+  PAID
+}
+
+enum MeetupStatus {
+  DRAFT
+  PUBLISHED
+  UNPUBLISHED
+  COMPLETED
+  CANCELLED
+}
+
+enum MeetupRegistrationStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  CANCELLED
+  ATTENDED
+  NO_SHOW
+}
+
 model User {
   id                 String             @id @default(cuid())
   phone              String?            @unique
@@ -215,6 +236,10 @@ model User {
   supportTicketsFiled SupportTicket[] @relation("SupportStaff")
   supportTicketsGuest SupportTicket[] @relation("SupportGuest")
   hostApplications   HostApplication[]
+  meetupGroupsHosted Meetup[]               @relation("MeetupHost")
+  meetupGroupMembers MeetupGroupMember[]
+  meetupRegistrations MeetupRegistration[]
+  meetupMessages     MeetupMessage[]
 
   @@map("users")
 }
@@ -314,6 +339,7 @@ model Venue {
   staff  VenueStaff[]
   hostApplications HostApplication[]
   supportTickets   SupportTicket[]
+  meetups          Meetup[]
 
   @@index([city, area])
   @@index([hostedBy, isActive])
@@ -337,13 +363,15 @@ model SupportTicket {
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
 
-  venue Venue? @relation(fields: [venueId], references: [id], onDelete: SetNull)
-  user  User?  @relation("SupportGuest", fields: [userId], references: [id], onDelete: SetNull)
-  staff User?  @relation("SupportStaff", fields: [staffUserId], references: [id], onDelete: SetNull)
+  venue   Venue?   @relation(fields: [venueId], references: [id], onDelete: SetNull)
+  booking Booking? @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  user    User?    @relation("SupportGuest", fields: [userId], references: [id], onDelete: SetNull)
+  staff   User?    @relation("SupportStaff", fields: [staffUserId], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
   @@index([venueId, status])
   @@index([source, status])
+  @@index([bookingId])
   @@map("support_tickets")
 }
 
@@ -415,6 +443,7 @@ model VenueMenu {
   venue  Venue         @relation(fields: [venueId], references: [id], onDelete: Cascade)
   tables SupperTable[]
 
+  @@index([venueId])
   @@map("venue_menus")
 }
 
@@ -442,14 +471,17 @@ model SupperTable {
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
 
-  venue    Venue           @relation(fields: [venueId], references: [id])
-  menu     VenueMenu?      @relation(fields: [menuId], references: [id])
-  bookings Booking[]
-  members  TableMember[]
-  messages ChatMessage[]
+  venue             Venue              @relation(fields: [venueId], references: [id])
+  menu              VenueMenu?         @relation(fields: [menuId], references: [id])
+  bookings          Booking[]
+  members           TableMember[]
+  messages          ChatMessage[]
+  connectionSignals ConnectionSignal[]
 
   @@index([bookingOpensAt])
   @@index([tableType])
+  @@index([venueId, startsAt])
+  @@index([status, startsAt])
   @@map("supper_tables")
 }
 
@@ -472,35 +504,39 @@ model Booking {
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
-  user    User                 @relation(fields: [userId], references: [id])
-  table   SupperTable          @relation(fields: [tableId], references: [id])
-  members BookingGroupMember[]
-  payment Payment?
+  user           User                 @relation(fields: [userId], references: [id])
+  table          SupperTable          @relation(fields: [tableId], references: [id])
+  members        BookingGroupMember[]
+  payment        Payment?
+  supportTickets SupportTicket[]
 
   @@index([tableId, status])
   @@index([userId, status])
   @@map("bookings")
 }
 
-/// Ledger row for money against a booking. PSP details live here so admin/venue
-/// can see payment state without trusting the client.
+/// Ledger row for money against a table booking OR meetup registration.
+/// Exactly one of bookingId / meetupRegistrationId must be set (enforced in SQL).
 model Payment {
-  id           String          @id @default(cuid())
-  bookingId    String          @unique
-  amount       Int
-  currency     String          @default("INR")
-  status       PaymentStatus   @default(PENDING)
-  method       PaymentMethod   @default(UNKNOWN)
-  provider     PaymentProvider @default(STUB)
-  providerRef  String?
-  capturedAt   DateTime?
-  refundedAt   DateTime?
-  createdAt    DateTime        @default(now())
-  updatedAt    DateTime        @updatedAt
+  id                    String          @id @default(cuid())
+  bookingId             String?         @unique
+  meetupRegistrationId  String?         @unique
+  amount                Int
+  currency              String          @default("INR")
+  status                PaymentStatus   @default(PENDING)
+  method                PaymentMethod   @default(UNKNOWN)
+  provider              PaymentProvider @default(STUB)
+  providerRef           String?
+  capturedAt            DateTime?
+  refundedAt            DateTime?
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
 
-  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  booking            Booking?            @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  meetupRegistration MeetupRegistration? @relation(fields: [meetupRegistrationId], references: [id], onDelete: Cascade)
 
   @@index([status, createdAt])
+  @@index([providerRef])
   @@map("payments")
 }
 
@@ -607,10 +643,12 @@ model ConnectionSignal {
   tableId    String
   createdAt  DateTime @default(now())
 
-  fromUser User @relation("FromUser", fields: [fromUserId], references: [id])
-  toUser   User @relation("ToUser", fields: [toUserId], references: [id])
+  fromUser User        @relation("FromUser", fields: [fromUserId], references: [id])
+  toUser   User        @relation("ToUser", fields: [toUserId], references: [id])
+  table    SupperTable @relation(fields: [tableId], references: [id], onDelete: Cascade)
 
   @@unique([fromUserId, toUserId, tableId])
+  @@index([tableId])
   @@map("connection_signals")
 }
 
@@ -637,4 +675,112 @@ model UserBadge {
 
   @@unique([userId, badgeId])
   @@map("user_badges")
+}
+
+model MeetupGroup {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  description String?
+  interests   String[] @default([])
+  city        String   @default("Hyderabad")
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  members MeetupGroupMember[]
+  meetups Meetup[]
+
+  @@index([isActive, city])
+  @@map("meetup_groups")
+}
+
+model MeetupGroupMember {
+  id        String   @id @default(cuid())
+  groupId   String
+  userId    String
+  joinedAt  DateTime @default(now())
+
+  group MeetupGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user  User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId])
+  @@index([userId])
+  @@map("meetup_group_members")
+}
+
+model Meetup {
+  id             String       @id @default(cuid())
+  groupId        String
+  kind           MeetupKind
+  status         MeetupStatus @default(DRAFT)
+  title          String
+  description    String?
+  category       String?
+  startsAt       DateTime
+  endsAt         DateTime?
+  capacity       Int          @default(30)
+  publicLocation String
+  exactLocation  String?
+  venueId        String?
+  hostUserId     String?
+  hostLabel      String?
+  /// Ticket base amount in INR (before GST). 0 for FREE.
+  ticketAmount   Int          @default(0)
+  currency       String       @default("INR")
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  group          MeetupGroup           @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  venue          Venue?                @relation(fields: [venueId], references: [id], onDelete: SetNull)
+  host           User?                 @relation("MeetupHost", fields: [hostUserId], references: [id], onDelete: SetNull)
+  registrations  MeetupRegistration[]
+  messages       MeetupMessage[]
+
+  @@index([status, startsAt])
+  @@index([groupId, startsAt])
+  @@index([venueId, startsAt])
+  @@index([kind, status])
+  @@map("meetups")
+}
+
+model MeetupRegistration {
+  id           String                    @id @default(cuid())
+  meetupId     String
+  userId       String
+  status       MeetupRegistrationStatus  @default(PENDING_PAYMENT)
+  seats        Int                       @default(1)
+  amountPaid   Int?
+  checkInCode  String?                   @unique
+  paidAt       DateTime?
+  checkedInAt  DateTime?
+  cancelledAt  DateTime?
+  cancelReason String?
+  createdAt    DateTime                  @default(now())
+  updatedAt    DateTime                  @updatedAt
+
+  meetup  Meetup   @relation(fields: [meetupId], references: [id], onDelete: Cascade)
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  payment Payment?
+
+  @@unique([meetupId, userId])
+  @@index([userId, status])
+  @@index([meetupId, status])
+  @@map("meetup_registrations")
+}
+
+model MeetupMessage {
+  id              String   @id @default(cuid())
+  meetupId        String
+  senderId        String
+  body            String
+  clientMessageId String?
+  createdAt       DateTime @default(now())
+
+  meetup Meetup @relation(fields: [meetupId], references: [id], onDelete: Cascade)
+  sender User   @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([meetupId, createdAt])
+  @@index([meetupId, clientMessageId])
+  @@map("meetup_messages")
 }

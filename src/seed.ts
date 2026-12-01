@@ -1,6 +1,8 @@
 import {
   AuthProvider,
   DietaryPreference,
+  MeetupKind,
+  MeetupStatus,
   NytoTableType,
   PriceTier,
   TablePaymentType,
@@ -24,6 +26,11 @@ function bookingOpenNow(): Date {
 async function seed() {
   console.log("Seeding NYTO…");
 
+  await prisma.meetupMessage.deleteMany();
+  await prisma.meetupRegistration.deleteMany();
+  await prisma.meetup.deleteMany();
+  await prisma.meetupGroupMember.deleteMany();
+  await prisma.meetupGroup.deleteMany();
   await prisma.chatMessage.deleteMany();
   await prisma.tableMember.deleteMany();
   await prisma.bookingGroupMember.deleteMany();
@@ -356,13 +363,68 @@ async function seed() {
     },
   });
 
+  const filmClub = await prisma.meetupGroup.create({
+    data: {
+      name: "Hyderabad Film Club",
+      slug: "hyderabad-film-club",
+      description: "Screenings, walks, and late talks for film people.",
+      interests: ["film", "photography", "culture"],
+      city: "Hyderabad",
+    },
+  });
+  const foundersCircle = await prisma.meetupGroup.create({
+    data: {
+      name: "Founders Circle Hyd",
+      slug: "founders-circle-hyd",
+      description: "Builders who want sharp company after work.",
+      interests: ["startups", "product", "networking"],
+      city: "Hyderabad",
+    },
+  });
+
+  await prisma.meetup.create({
+    data: {
+      groupId: filmClub.id,
+      kind: MeetupKind.FREE,
+      status: MeetupStatus.PUBLISHED,
+      title: "Old city evening walk",
+      description: "Charminar → lanes → chai. Casual pace, cameras welcome.",
+      category: "City",
+      startsAt: atDecember(8, 17, 30),
+      capacity: 20,
+      publicLocation: "Charminar area, Hyderabad",
+      exactLocation: "Meet at Charminar west gate, near the police booth",
+      hostLabel: "Film Club hosts",
+      ticketAmount: 0,
+    },
+  });
+
+  await prisma.meetup.create({
+    data: {
+      groupId: foundersCircle.id,
+      kind: MeetupKind.PAID,
+      status: MeetupStatus.PUBLISHED,
+      title: "Founders supper — Ameerpet",
+      description: "Hosted table talk for builders. Ticket includes dinner.",
+      category: "Build",
+      startsAt: atDecember(9, 20, 0),
+      capacity: 18,
+      publicLocation: "Ameerpet, Hyderabad",
+      exactLocation: "Ameerpet Kitchen, Cross Roads — ask for NYTO Founders",
+      venueId: partnerVenue.id,
+      hostLabel: "NYTO + Ameerpet Kitchen",
+      ticketAmount: 799,
+    },
+  });
+
   console.log(
-    "Seed complete (Hyderabad · December 2026 test nights · bookable now).",
+    "Seed complete (Hyderabad · December 2026 tables + meetups · bookable now).",
   );
   console.log(`  admin:  ${admin.email} (${admin.role})`);
   console.log(
     `  venue:  ${venueOwner.email} (${venueOwner.role}) → ${partnerVenue.name} (${partnerVenue.hostedBy})`,
   );
+  console.log(`  groups: ${filmClub.slug}, ${foundersCircle.slug}`);
 }
 
 seed()

@@ -16,6 +16,8 @@ import { venueRouter } from "./routes/venuePortal";
 import { locationsRouter } from "./routes/locations";
 import { hostApplicationsRouter } from "./routes/hostApplications";
 import { supportRouter } from "./routes/support";
+import { meetupsRouter } from "./routes/meetups";
+import { adminMeetupsRouter } from "./routes/adminMeetups";
 import { errorHandler } from "./middleware/errorHandler";
 import { notFound } from "./middleware/notFound";
 
@@ -50,6 +52,8 @@ export function createApp() {
   app.use("/chat", chatRouter);
   app.use("/chat", directRouter);
   app.use("/admin", adminRouter);
+  app.use("/admin", adminMeetupsRouter);
+  app.use("/meetups", meetupsRouter);
   app.use("/venue", venueRouter);
   app.use("/locations", locationsRouter);
   app.use("/host-applications", hostApplicationsRouter);

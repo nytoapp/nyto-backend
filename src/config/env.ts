@@ -104,11 +104,40 @@ const envSchema = z.object({
   RAZORPAY_KEY_ID: optionalString,
   /** Never ship to the mobile app — server only. */
   RAZORPAY_KEY_SECRET: optionalString,
+  /**
+   * Allow POST /bookings/:id/pay stub confirm when Razorpay keys are missing.
+   * Forced off in production regardless of this flag.
+   */
+  ALLOW_STUB_PAY: z
+    .string()
+    .optional()
+    .transform((v) => v === "true" || v === "1"),
+  /**
+   * Auto-approve selfie KYC (dev only). Forced off in production.
+   */
+  KYC_AUTO_APPROVE: z
+    .string()
+    .optional()
+    .transform((v) => v === "true" || v === "1"),
 });
 
 export const env = envSchema.parse(process.env);
 
 export const isProduction = env.NODE_ENV === "production";
+
+/** Stub pay is never available in production. */
+export function stubPayAllowed(): boolean {
+  if (isProduction) return false;
+  return Boolean(env.ALLOW_STUB_PAY);
+}
+
+/** Selfie auto-approve only in non-production (default on; set KYC_AUTO_APPROVE=false to disable). */
+export function kycAutoApproveEnabled(): boolean {
+  if (isProduction) return false;
+  const raw = process.env.KYC_AUTO_APPROVE?.trim().toLowerCase();
+  if (raw === "false" || raw === "0") return false;
+  return true;
+}
 
 /** Test destinations are a development affordance and must never apply in production. */
 export function testCodeFor(destination: string): string | undefined {

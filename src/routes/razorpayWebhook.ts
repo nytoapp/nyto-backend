@@ -101,6 +101,11 @@ razorpayWebhookRouter.post("/", async (req, res, next) => {
       return;
     }
 
+    if (!payment.bookingId || !payment.booking) {
+      res.json({ ok: true, matched: false, reason: "meetup_payment" });
+      return;
+    }
+
     if (payment.booking.status === BookingStatus.CONFIRMED) {
       res.json({ ok: true, alreadyCaptured: true });
       return;

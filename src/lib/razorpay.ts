@@ -98,3 +98,60 @@ export async function refundRazorpayPayment(opts: {
   })) as { id: string };
   return { id: String(refund.id) };
 }
+
+export type RazorpayPaymentSnapshot = {
+  id: string;
+  orderId: string;
+  amountPaise: number;
+  currency: string;
+  status: string;
+};
+
+/** Fetch payment from Razorpay and normalize fields we reconcile against. */
+export async function fetchRazorpayPayment(
+  paymentId: string,
+): Promise<RazorpayPaymentSnapshot> {
+  const rz = getRazorpay();
+  const payment = (await rz.payments.fetch(paymentId)) as {
+    id?: string;
+    order_id?: string;
+    amount?: number | string;
+    currency?: string;
+    status?: string;
+  };
+  return {
+    id: String(payment.id ?? paymentId),
+    orderId: String(payment.order_id ?? ""),
+    amountPaise: Number(payment.amount ?? 0),
+    currency: String(payment.currency ?? "INR"),
+    status: String(payment.status ?? ""),
+  };
+}
+
+/**
+ * After HMAC verify, confirm the payment exists at Razorpay, belongs to the
+ * order, and matches the booking total (paise).
+ */
+export async function assertRazorpayPaymentMatchesOrder(opts: {
+  orderId: string;
+  paymentId: string;
+  expectedAmountInr: number;
+}): Promise<RazorpayPaymentSnapshot> {
+  const payment = await fetchRazorpayPayment(opts.paymentId);
+  if (payment.orderId !== opts.orderId) {
+    throw new Error("Razorpay payment does not belong to this order");
+  }
+  const expectedPaise = inrToPaise(opts.expectedAmountInr);
+  if (payment.amountPaise !== expectedPaise) {
+    throw new Error(
+      `Razorpay amount mismatch (got ${payment.amountPaise}, expected ${expectedPaise})`,
+    );
+  }
+  const okStatus = ["captured", "authorized"].includes(
+    payment.status.toLowerCase(),
+  );
+  if (!okStatus) {
+    throw new Error(`Razorpay payment status is ${payment.status}`);
+  }
+  return payment;
+}

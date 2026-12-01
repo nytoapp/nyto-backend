@@ -86,49 +86,50 @@ export async function cancelBookingAsUser(
     throw new AppError("Cannot cancel after the table has started");
   }
 
-  if (booking.payment?.status === PaymentStatus.CAPTURED) {
-    await claimAndRefundPayment(booking.payment);
+  const wasCaptured = booking.payment?.status === PaymentStatus.CAPTURED;
+  const paymentSlice = booking.payment;
+
+  // Cancel in DB first so a failed refund cannot leave an "active" paid seat.
+  const updated = await prisma.$transaction(async (tx) => {
+    const next = await tx.booking.update({
+      where: { id: bookingId },
+      data: {
+        status: BookingStatus.CANCELLED,
+        cancelledAt: new Date(),
+        cancelReason: "USER",
+      },
+      include: {
+        table: { include: { venue: true } },
+        payment: true,
+      },
+    });
+
+    if (booking.payment?.status === PaymentStatus.PENDING) {
+      await tx.payment.update({
+        where: { id: booking.payment.id },
+        data: { status: PaymentStatus.FAILED },
+      });
+    }
+
+    await tx.tableMember.deleteMany({
+      where: { tableId: booking.tableId, userId: booking.userId },
+    });
+
+    return next;
+  });
+
+  if (wasCaptured && paymentSlice) {
+    await claimAndRefundPayment(paymentSlice);
   }
 
-  return prisma
-    .$transaction(async (tx) => {
-      const updated = await tx.booking.update({
-        where: { id: bookingId },
-        data: {
-          status: BookingStatus.CANCELLED,
-          cancelledAt: new Date(),
-          cancelReason: "USER",
-        },
-        include: {
-          table: { include: { venue: true } },
-          payment: true,
-        },
-      });
-
-      // CAPTURED already claimed→REFUNDED by claimAndRefundPayment.
-      if (booking.payment?.status === PaymentStatus.PENDING) {
-        await tx.payment.update({
-          where: { id: booking.payment.id },
-          data: { status: PaymentStatus.FAILED },
-        });
-      }
-
-      await tx.tableMember.deleteMany({
-        where: { tableId: booking.tableId, userId: booking.userId },
-      });
-
-      return updated;
-    })
-    .then(async (updated) => {
-      await refreshTableOpenStatus(booking.tableId);
-      emitBookingCancelled({
-        bookingId: updated.id,
-        tableId: booking.tableId,
-        venueId: updated.table.venueId,
-        userId: booking.userId,
-      });
-      return updated;
-    });
+  await refreshTableOpenStatus(booking.tableId);
+  emitBookingCancelled({
+    bookingId: updated.id,
+    tableId: booking.tableId,
+    venueId: updated.table.venueId,
+    userId: booking.userId,
+  });
+  return updated;
 }
 
 export async function cancelBookingAsAdmin(
@@ -147,52 +148,53 @@ export async function cancelBookingAsAdmin(
     throw new AppError("Cannot cancel an attended booking");
   }
 
-  if (booking.payment?.status === PaymentStatus.CAPTURED) {
-    await claimAndRefundPayment(booking.payment);
+  const wasCaptured = booking.payment?.status === PaymentStatus.CAPTURED;
+  const paymentSlice = booking.payment;
+
+  // Cancel in DB first so a failed refund cannot leave an "active" paid seat.
+  const updated = await prisma.$transaction(async (tx) => {
+    const next = await tx.booking.update({
+      where: { id: bookingId },
+      data: {
+        status: BookingStatus.CANCELLED,
+        cancelledAt: new Date(),
+        cancelReason: adminCancelReason(reason),
+      },
+      include: {
+        table: { include: { venue: true } },
+        payment: true,
+        user: {
+          select: { id: true, fullName: true, phone: true, email: true },
+        },
+      },
+    });
+
+    if (booking.payment?.status === PaymentStatus.PENDING) {
+      await tx.payment.update({
+        where: { id: booking.payment.id },
+        data: { status: PaymentStatus.FAILED },
+      });
+    }
+
+    await tx.tableMember.deleteMany({
+      where: { tableId: booking.tableId, userId: booking.userId },
+    });
+
+    return next;
+  });
+
+  if (wasCaptured && paymentSlice) {
+    await claimAndRefundPayment(paymentSlice);
   }
 
-  return prisma
-    .$transaction(async (tx) => {
-      const updated = await tx.booking.update({
-        where: { id: bookingId },
-        data: {
-          status: BookingStatus.CANCELLED,
-          cancelledAt: new Date(),
-          cancelReason: adminCancelReason(reason),
-        },
-        include: {
-          table: { include: { venue: true } },
-          payment: true,
-          user: {
-            select: { id: true, fullName: true, phone: true, email: true },
-          },
-        },
-      });
-
-      // CAPTURED already claimed→REFUNDED by claimAndRefundPayment.
-      if (booking.payment?.status === PaymentStatus.PENDING) {
-        await tx.payment.update({
-          where: { id: booking.payment.id },
-          data: { status: PaymentStatus.FAILED },
-        });
-      }
-
-      await tx.tableMember.deleteMany({
-        where: { tableId: booking.tableId, userId: booking.userId },
-      });
-
-      return updated;
-    })
-    .then(async (updated) => {
-      await refreshTableOpenStatus(booking.tableId);
-      emitBookingCancelled({
-        bookingId: updated.id,
-        tableId: booking.tableId,
-        venueId: updated.table.venueId,
-        userId: booking.userId,
-      });
-      return updated;
-    });
+  await refreshTableOpenStatus(booking.tableId);
+  emitBookingCancelled({
+    bookingId: updated.id,
+    tableId: booking.tableId,
+    venueId: updated.table.venueId,
+    userId: booking.userId,
+  });
+  return updated;
 }
 
 /**
@@ -296,14 +298,19 @@ export async function refundPaymentAsAdmin(
   }
 
   const booking = payment.booking;
-  const bookingOpen =
-    booking.status !== BookingStatus.CANCELLED &&
-    booking.status !== BookingStatus.ATTENDED;
-
-  if (bookingOpen) {
-    await cancelBookingAsAdmin(booking.id, reason ?? "Refund");
-  } else {
+  if (!booking) {
+    // Meetup registration refunds: ledger only for v1.
     await claimAndRefundPayment(payment);
+  } else {
+    const bookingOpen =
+      booking.status !== BookingStatus.CANCELLED &&
+      booking.status !== BookingStatus.ATTENDED;
+
+    if (bookingOpen) {
+      await cancelBookingAsAdmin(booking.id, reason ?? "Refund");
+    } else {
+      await claimAndRefundPayment(payment);
+    }
   }
 
   return prisma.payment.findUniqueOrThrow({
@@ -324,7 +331,12 @@ export async function refundPaymentAsAdmin(
 export async function checkInByCode(input: {
   venueId: string;
   checkInCode: string;
-}): Promise<{ alreadyCheckedIn: boolean; booking: unknown }> {
+}): Promise<{
+  alreadyCheckedIn: boolean;
+  booking?: unknown;
+  registration?: unknown;
+  kind?: "table" | "meetup";
+}> {
   const code = input.checkInCode.trim().toUpperCase();
   const booking = await prisma.booking.findUnique({
     where: { checkInCode: code },
@@ -337,7 +349,16 @@ export async function checkInByCode(input: {
     },
   });
 
-  if (!booking) throw new AppError("Invalid check-in code", 404);
+  if (!booking) {
+    const { checkInMeetupByCode } = await import("./meetupLifecycle");
+    const meetupResult = await checkInMeetupByCode(input);
+    if (!meetupResult) throw new AppError("Invalid check-in code", 404);
+    return {
+      alreadyCheckedIn: meetupResult.alreadyCheckedIn,
+      registration: meetupResult.registration,
+      kind: "meetup",
+    };
+  }
   if (booking.table.venueId !== input.venueId) {
     throw new AppError("Booking is not for this venue", 403);
   }
@@ -353,7 +374,7 @@ export async function checkInByCode(input: {
   }
   if (booking.status === BookingStatus.ATTENDED && booking.checkedInAt) {
     await syncUserAttendance(booking.userId);
-    return { alreadyCheckedIn: true, booking };
+    return { alreadyCheckedIn: true, booking, kind: "table" as const };
   }
 
   const updated = await prisma.$transaction(async (tx) => {
@@ -403,7 +424,7 @@ export async function checkInByCode(input: {
     status: "ATTENDED",
   });
 
-  return { alreadyCheckedIn: false, booking: updated };
+  return { alreadyCheckedIn: false, booking: updated, kind: "table" as const };
 }
 
 /**
