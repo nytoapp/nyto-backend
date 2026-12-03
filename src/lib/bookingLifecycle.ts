@@ -60,6 +60,40 @@ function adminCancelReason(reason?: string): string {
   return trimmed ? `NYTO: ${trimmed.slice(0, 220)}` : "NYTO";
 }
 
+type RefundSlice = Parameters<typeof claimAndRefundPayment>[0];
+
+async function tryRefund(payment: RefundSlice): Promise<unknown | null> {
+  try {
+    await claimAndRefundPayment(payment);
+    return null;
+  } catch (err) {
+    console.error("[refund] failed after cancel", payment.id, err);
+    return err;
+  }
+}
+
+function refundFailed(err: unknown): AppError {
+  const detail = err instanceof Error && err.message ? ` (${err.message})` : "";
+  return new AppError(
+    `Your booking is cancelled, but the refund didn't go through${detail}. ` +
+      "Cancel again to retry the refund, or contact NYTO.",
+    502,
+  );
+}
+
+/** A second cancel on a cancelled-but-unrefunded booking retries the refund. */
+async function retryRefund(
+  bookingId: string,
+  payment: RefundSlice,
+): Promise<unknown> {
+  const err = await tryRefund(payment);
+  if (err) throw refundFailed(err);
+  return prisma.booking.findUnique({
+    where: { id: bookingId },
+    include: { table: { include: { venue: true } }, payment: true },
+  });
+}
+
 export async function cancelBookingAsUser(
   bookingId: string,
   userId: string,
@@ -70,6 +104,13 @@ export async function cancelBookingAsUser(
   });
   if (!booking) throw new AppError("Booking not found", 404);
   if (booking.userId !== userId) throw new AppError("Forbidden", 403);
+
+  if (
+    booking.status === BookingStatus.CANCELLED &&
+    booking.payment?.status === PaymentStatus.CAPTURED
+  ) {
+    return retryRefund(bookingId, booking.payment);
+  }
 
   if (
     booking.status === BookingStatus.CANCELLED ||
@@ -118,9 +159,10 @@ export async function cancelBookingAsUser(
     return next;
   });
 
-  if (wasCaptured && paymentSlice) {
-    await claimAndRefundPayment(paymentSlice);
-  }
+  // The seat is already released. A failed refund must not skip the table
+  // refresh or the venue event; it is surfaced after them and can be retried.
+  const refundError =
+    wasCaptured && paymentSlice ? await tryRefund(paymentSlice) : null;
 
   await refreshTableOpenStatus(booking.tableId);
   emitBookingCancelled({
@@ -129,6 +171,7 @@ export async function cancelBookingAsUser(
     venueId: updated.table.venueId,
     userId: booking.userId,
   });
+  if (refundError) throw refundFailed(refundError);
   return updated;
 }
 
@@ -142,6 +185,9 @@ export async function cancelBookingAsAdmin(
   });
   if (!booking) throw new AppError("Booking not found", 404);
   if (booking.status === BookingStatus.CANCELLED) {
+    if (booking.payment?.status === PaymentStatus.CAPTURED) {
+      return retryRefund(bookingId, booking.payment);
+    }
     throw new AppError("Booking already cancelled");
   }
   if (booking.status === BookingStatus.ATTENDED) {
@@ -183,9 +229,10 @@ export async function cancelBookingAsAdmin(
     return next;
   });
 
-  if (wasCaptured && paymentSlice) {
-    await claimAndRefundPayment(paymentSlice);
-  }
+  // The seat is already released. A failed refund must not skip the table
+  // refresh or the venue event; it is surfaced after them and can be retried.
+  const refundError =
+    wasCaptured && paymentSlice ? await tryRefund(paymentSlice) : null;
 
   await refreshTableOpenStatus(booking.tableId);
   emitBookingCancelled({
@@ -194,6 +241,7 @@ export async function cancelBookingAsAdmin(
     venueId: updated.table.venueId,
     userId: booking.userId,
   });
+  if (refundError) throw refundFailed(refundError);
   return updated;
 }
 
