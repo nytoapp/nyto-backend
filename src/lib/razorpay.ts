@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import Razorpay from "razorpay";
 import { env } from "../config/env";
+import { AppError } from "../middleware/errorHandler";
 
 export function isRazorpayConfigured(): boolean {
   return Boolean(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET);
@@ -51,13 +52,22 @@ export async function createRazorpayOrder(opts: {
   notes?: Record<string, string>;
 }) {
   const rz = getRazorpay();
-  const order = await rz.orders.create({
-    amount: inrToPaise(opts.amountInr),
-    currency: "INR",
-    receipt: opts.receipt.slice(0, 40),
-    notes: opts.notes,
-  });
-  return order;
+  try {
+    return await rz.orders.create({
+      amount: inrToPaise(opts.amountInr),
+      currency: "INR",
+      receipt: opts.receipt.slice(0, 40),
+      notes: opts.notes,
+    });
+  } catch (err) {
+    // Razorpay rejects with { statusCode, error }. Log the detail for us,
+    // give the guest a message they can act on.
+    console.error("Razorpay order failed", err);
+    throw new AppError(
+      "Payments aren’t available right now. Your seat is still held — please try again in a few minutes.",
+      502,
+    );
+  }
 }
 
 /**
