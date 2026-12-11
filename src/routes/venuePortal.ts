@@ -309,7 +309,7 @@ venueRouter.get(
         include: {
           menu: true,
           bookings: {
-            select: { seatsBooked: true, status: true, createdAt: true },
+            select: { seatsBooked: true, lockedSeats: true, status: true, createdAt: true },
           },
         },
         orderBy: { startsAt: "asc" },
@@ -428,7 +428,7 @@ venueRouter.patch(
             where: {
               status: { in: ["CONFIRMED", "ATTENDED", "PENDING_PAYMENT"] },
             },
-            select: { id: true, status: true, seatsBooked: true },
+            select: { id: true, status: true, seatsBooked: true, lockedSeats: true },
           },
         },
       });

@@ -2,9 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import {
-  haveSharedEndedMeetup,
   isBlockedEitherWay,
-  pairUserIds,
   peerUserId,
   serializeDirectMessage,
   serializeThread,
@@ -13,13 +11,24 @@ import { requireAuth, type AuthedRequest } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
 import { validateBody } from "../middleware/validate";
 import { getChatIo } from "../realtime/chatSocket";
+import { HELLO_NOTE_MAX, sayHi } from "../lib/chats/sayHi";
+import { markRead, unreadCounts } from "../lib/chats/readCursors";
+import { originTitles } from "../lib/chats/originTitles";
 
 export const directRouter = Router();
 directRouter.use(requireAuth);
 
-const userIdSchema = z.object({
+const sayHiSchema = z.object({
   userId: z.string().min(1),
+  /** The hello itself; a wave emoji when left empty. */
+  note: z.string().max(HELLO_NOTE_MAX * 2).optional(),
+  /** The plan both are on; older apps omit it and any shared plan is used. */
+  origin: z
+    .object({ kind: z.enum(["TABLE", "MEETUP"]), id: z.string().min(1) })
+    .optional(),
 });
+
+const readSchema = z.object({ at: z.coerce.date().optional() }).default({});
 
 const sendSchema = z.object({
   body: z.string().trim().min(1).max(4000),
@@ -70,7 +79,9 @@ directRouter.get("/direct", async (req: AuthedRequest, res, next) => {
     const threads = await prisma.directThread.findMany({
       where: {
         OR: [{ userLowId: me }, { userHighId: me }],
-        status: { in: inbox === "requests" ? ["PENDING"] : ["PENDING", "ACTIVE"] },
+        status: {
+          in: inbox === "requests" ? ["PENDING"] : ["PENDING", "ACTIVE", "DECLINED"],
+        },
       },
       include: includeThread,
       orderBy: { updatedAt: "desc" },
@@ -84,65 +95,79 @@ directRouter.get("/direct", async (req: AuthedRequest, res, next) => {
       if (inbox === "requests") {
         return t.status === "PENDING" && t.initiatedById !== me;
       }
-      // Individual: accepted, or my outgoing request.
+      // Individual: accepted, or my outgoing hello (an ignored one included,
+      // which still reads as pending to me).
       if (t.status === "ACTIVE") return true;
-      return t.status === "PENDING" && t.initiatedById === me;
+      return t.initiatedById === me;
     });
 
+    const [unread, titles] = await Promise.all([
+      unreadCounts(me, "DIRECT", visible.map((t) => t.id)),
+      originTitles(visible),
+    ]);
     res.json({
       ok: true,
-      conversations: visible.map((t) => serializeThread(t, me)),
+      conversations: visible.map((t) =>
+        serializeThread(t, me, {
+          unreadCount: t.status === "ACTIVE" ? (unread.get(t.id) ?? 0) : 0,
+          originTitle: titles.get(`${t.originKind}:${t.originId}`) ?? null,
+        }),
+      ),
     });
   } catch (err) {
     next(err);
   }
 });
 
-/** Open or create a DM with a table-mate. */
+/**
+ * Say hi to someone on the same plan. Creates a pending request carrying the
+ * note, or opens the chat for both when they had already said hi to you.
+ * Saying hi twice changes nothing. See lib/chats/sayHi.ts for the rules.
+ */
 directRouter.post(
   "/direct/open",
-  validateBody(userIdSchema),
+  validateBody(sayHiSchema),
   async (req: AuthedRequest, res, next) => {
     try {
       const me = req.userId!;
-      const otherId = (req.body as z.infer<typeof userIdSchema>).userId;
-      if (otherId === me) throw new AppError("You can't message yourself", 400);
-      if (!(await haveSharedEndedMeetup(me, otherId))) {
-        throw new AppError(
-          "Private chat opens after the night, if they accept",
-          403,
-        );
-      }
-      if (await isBlockedEitherWay(me, otherId)) {
-        throw new AppError("You can't message this person", 403);
-      }
-
-      const pair = pairUserIds(me, otherId);
-      let thread = await prisma.directThread.findUnique({
-        where: {
-          userLowId_userHighId: pair,
-        },
-        include: includeThread,
+      const body = req.body as z.infer<typeof sayHiSchema>;
+      const { thread, state, changed } = await sayHi({
+        me,
+        peer: body.userId,
+        note: body.note,
+        origin: body.origin,
       });
 
-      if (!thread) {
-        thread = await prisma.directThread.create({
-          data: {
-            ...pair,
-            initiatedById: me,
-            status: "PENDING",
-          },
-          include: includeThread,
-        });
-      } else if (thread.status === "DECLINED") {
-        thread = await prisma.directThread.update({
-          where: { id: thread.id },
-          data: { status: "PENDING", initiatedById: me },
-          include: includeThread,
-        });
+      if (changed) {
+        const io = getChatIo();
+        const peer = peerUserId(thread, me);
+        io?.to(`user:${peer}`).emit("direct.updated", { threadId: thread.id, status: thread.status });
+        io?.to(`user:${me}`).emit("direct.updated", { threadId: thread.id, status: thread.status });
       }
+      const titles = await originTitles([thread]);
+      res.status(changed ? 201 : 200).json({
+        ok: true,
+        hi: state,
+        conversation: serializeThread(thread, me, {
+          originTitle: titles.get(`${thread.originKind}:${thread.originId}`) ?? null,
+        }),
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
-      res.json({ ok: true, conversation: serializeThread(thread, me) });
+directRouter.post(
+  "/direct/:threadId/read",
+  validateBody(readSchema),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const me = req.userId!;
+      const thread = await requireThread(String(req.params.threadId), me);
+      const { at } = req.body as z.infer<typeof readSchema>;
+      await markRead(me, "DIRECT", thread.id, at ?? new Date());
+      res.json({ ok: true });
     } catch (err) {
       next(err);
     }
@@ -207,8 +232,12 @@ directRouter.post(
       const threadId = String(req.params.threadId);
       const thread = await requireThread(threadId, me);
 
+      // An ignored hello looks pending to its sender: same answer, no tell.
+      if (thread.status === "DECLINED" && thread.initiatedById === me) {
+        throw new AppError("Waiting for them to accept", 403);
+      }
       if (thread.status === "DECLINED") {
-        throw new AppError("This chat was declined", 403);
+        throw new AppError("Say hi again from your plan chat to reopen this", 403);
       }
       if (thread.status === "PENDING" && thread.initiatedById !== me) {
         throw new AppError("Accept the request before you reply", 403);

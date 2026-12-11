@@ -16,8 +16,8 @@ describe("seatsHoldingCapacity", () => {
     expect(
       seatsHoldingCapacity(
         [
-          { seatsBooked: 2, status: BookingStatus.CONFIRMED },
-          { seatsBooked: 1, status: BookingStatus.ATTENDED },
+          { seatsBooked: 2, lockedSeats: 0, status: BookingStatus.CONFIRMED },
+          { seatsBooked: 1, lockedSeats: 0, status: BookingStatus.ATTENDED },
         ],
         now,
       ),
@@ -30,15 +30,17 @@ describe("seatsHoldingCapacity", () => {
         [
           {
             seatsBooked: 2,
+            lockedSeats: 0,
             status: BookingStatus.PENDING_PAYMENT,
             createdAt: new Date(now.getTime() - 5 * 60 * 1000),
           },
           {
             seatsBooked: 3,
+            lockedSeats: 0,
             status: BookingStatus.PENDING_PAYMENT,
             createdAt: new Date(now.getTime() - PENDING_PAYMENT_TTL_MS - 1000),
           },
-          { seatsBooked: 1, status: BookingStatus.CANCELLED },
+          { seatsBooked: 1, lockedSeats: 0, status: BookingStatus.CANCELLED },
         ],
         now,
       ),
@@ -52,6 +54,7 @@ describe("isActivelyHoldingSeat / isPendingHoldExpired", () => {
   it("treats expired pending as not holding", () => {
     const expired = {
       seatsBooked: 1,
+      lockedSeats: 0,
       status: BookingStatus.PENDING_PAYMENT,
       createdAt: new Date(now.getTime() - PENDING_PAYMENT_TTL_MS - 1),
     };
@@ -62,6 +65,7 @@ describe("isActivelyHoldingSeat / isPendingHoldExpired", () => {
   it("keeps fresh pending as holding", () => {
     const fresh = {
       seatsBooked: 1,
+      lockedSeats: 0,
       status: BookingStatus.PENDING_PAYMENT,
       createdAt: new Date(now.getTime() - 60_000),
     };
@@ -85,5 +89,16 @@ describe("generateCheckInCode", () => {
     const code = generateCheckInCode(8);
     expect(code).toHaveLength(8);
     expect(code).toMatch(/^[A-Z0-9]+$/);
+  });
+});
+
+describe("locked seats", () => {
+  it("hold capacity exactly like booked seats", () => {
+    expect(
+      seatsHoldingCapacity([
+        { seatsBooked: 4, lockedSeats: 2, status: BookingStatus.CONFIRMED },
+        { seatsBooked: 3, lockedSeats: 3, status: BookingStatus.CANCELLED },
+      ]),
+    ).toBe(6);
   });
 });

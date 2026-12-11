@@ -86,6 +86,8 @@ export function serializeThread(
     id: string;
     initiatedById: string;
     status: string;
+    originKind?: string | null;
+    originId?: string | null;
     createdAt: Date;
     updatedAt: Date;
     userLowId: string;
@@ -100,14 +102,25 @@ export function serializeThread(
     }>;
   },
   me: string,
+  extras: { unreadCount?: number; originTitle?: string | null } = {},
 ) {
-    const peer = thread.userLowId === me ? thread.userHigh : thread.userLow;
+  const peer = thread.userLowId === me ? thread.userHigh : thread.userLow;
   const last = thread.messages?.[0];
   return {
     type: "DIRECT",
     threadId: thread.id,
-    status: thread.status,
+    // An ignored hello stays "pending" to the person who sent it, so ignoring
+    // is silent and never invites a second attempt.
+    status:
+      thread.status === "DECLINED" && thread.initiatedById === me
+        ? "PENDING"
+        : thread.status,
     initiatedByMe: thread.initiatedById === me,
+    origin:
+      thread.originKind && thread.originId
+        ? { kind: thread.originKind, id: thread.originId, title: extras.originTitle ?? null }
+        : null,
+    unreadCount: extras.unreadCount ?? 0,
     peer: publicUserBrief(peer),
     lastMessage: last
       ? {
@@ -115,6 +128,7 @@ export function serializeThread(
           body: last.body,
           createdAt: last.createdAt.toISOString(),
           senderName: publicUserBrief(last.sender).firstName,
+          mine: last.sender.id === me,
         }
       : null,
     updatedAt: thread.updatedAt.toISOString(),

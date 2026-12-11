@@ -11,6 +11,11 @@ const HOLDING_STATUSES: BookingStatus[] = [
 
 export type SeatBookingRow = {
   seatsBooked: number;
+  /**
+   * Empty seats a private group closed off. Required, not optional, so every
+   * query that counts capacity is forced by the compiler to select it.
+   */
+  lockedSeats: number;
   status: BookingStatus;
   createdAt?: Date;
 };
@@ -33,7 +38,12 @@ export function seatsHoldingCapacity(
       if (!b.createdAt) return true;
       return b.createdAt.getTime() >= cutoff;
     })
-    .reduce((sum, b) => sum + b.seatsBooked, 0);
+    .reduce((sum, b) => sum + seatsHeldBy(b), 0);
+}
+
+/** Capacity one booking takes: its guests plus any seats it locked. */
+export function seatsHeldBy(b: Pick<SeatBookingRow, "seatsBooked" | "lockedSeats">): number {
+  return b.seatsBooked + b.lockedSeats;
 }
 
 export function isHoldingStatus(status: BookingStatus): boolean {

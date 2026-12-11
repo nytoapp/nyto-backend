@@ -115,6 +115,14 @@ const envSchema = z.object({
   /**
    * Auto-approve selfie KYC (dev only). Forced off in production.
    */
+  /**
+   * Seed and keep fresh the demo Explore catalogue (venues, clubs, plans).
+   * For preview builds only.
+   */
+  DEMO_CONTENT: z
+    .string()
+    .optional()
+    .transform((v) => v === "true" || v === "1"),
   KYC_AUTO_APPROVE: z
     .string()
     .optional()

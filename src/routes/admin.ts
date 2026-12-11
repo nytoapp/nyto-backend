@@ -105,7 +105,7 @@ adminRouter.get("/overview", async (_req, res, next) => {
           status: { in: SEATS_SOLD_BOOKING_STATUSES },
           table: upcomingNightWhere,
         },
-        _sum: { seatsBooked: true },
+        _sum: { seatsBooked: true, lockedSeats: true },
       }),
       prisma.supperTable.aggregate({
         where: upcomingNightWhere,
@@ -678,7 +678,7 @@ adminRouter.get("/venues/:venueId/tables", async (req, res, next) => {
       include: {
         menu: true,
         bookings: {
-          select: { seatsBooked: true, status: true, createdAt: true },
+          select: { seatsBooked: true, lockedSeats: true, status: true, createdAt: true },
         },
       },
       orderBy: { startsAt: "asc" },
@@ -766,7 +766,7 @@ adminRouter.get("/tables", async (req, res, next) => {
         menu: true,
         venue: { select: { id: true, name: true, city: true, area: true } },
         bookings: {
-          select: { seatsBooked: true, status: true, createdAt: true },
+          select: { seatsBooked: true, lockedSeats: true, status: true, createdAt: true },
         },
       },
       orderBy: { startsAt: "asc" },
@@ -1011,7 +1011,7 @@ adminRouter.get("/bookings/:bookingId", async (req, res, next) => {
           include: {
             venue: true,
             bookings: {
-              select: { seatsBooked: true, status: true, createdAt: true },
+              select: { seatsBooked: true, lockedSeats: true, status: true, createdAt: true },
             },
           },
         },

@@ -15,11 +15,11 @@ import {
   captureMeetupPayment,
   cancelMeetupRegistrationAsUser,
   expireStaleMeetupHolds,
-  meetupMoney,
   registerForMeetup,
   serializeMeetupForUser,
 } from "../lib/meetupLifecycle";
 import { prisma } from "../lib/prisma";
+import { heldQuote, MAX_PARTY_SEATS } from "../lib/pricing";
 import {
   assertRazorpayPaymentMatchesOrder,
   createRazorpayOrder,
@@ -36,6 +36,12 @@ import { AppError } from "../middleware/errorHandler";
 import { validateBody } from "../middleware/validate";
 
 export const meetupsRouter = Router();
+
+const registerSchema = z.object({
+  seats: z.number().int().min(1).max(MAX_PARTY_SEATS).optional().default(1),
+})
+  // Older app builds post no body at all: that is a 1-seat RSVP.
+  .default({ seats: 1 });
 meetupsRouter.use(optionalAuth);
 
 const razorpayConfirmSchema = z.object({
@@ -236,7 +242,7 @@ meetupsRouter.get("/registrations/me", requireAuth, async (req: AuthedRequest, r
             r.status === MeetupRegistrationStatus.ATTENDED
               ? r.meetup.exactLocation
               : null,
-          pricing: meetupMoney(r.meetup.ticketAmount, r.seats),
+          pricing: heldQuote(r, r.meetup.ticketAmount, r.seats),
         },
       })),
     });
@@ -263,8 +269,10 @@ meetupsRouter.get("/:id", async (req: AuthedRequest, res, next) => {
 meetupsRouter.post(
   "/:id/registrations",
   requireAuth,
+  validateBody(registerSchema),
   async (req: AuthedRequest, res, next) => {
     try {
+      const body = req.body as z.infer<typeof registerSchema>;
       const user = await prisma.user.findUnique({
         where: { id: req.userId! },
         select: { verificationStatus: true },
@@ -274,6 +282,7 @@ meetupsRouter.post(
         userId: req.userId!,
         verificationApproved:
           user?.verificationStatus === VerificationStatus.APPROVED,
+        seats: body.seats,
       });
       const meetup = await serializeMeetupForUser(
         String(req.params.id),
@@ -283,6 +292,11 @@ meetupsRouter.post(
         ok: true,
         registration: result.registration,
         meetup,
+        pricing: heldQuote(
+          result.registration,
+          meetup?.ticketAmount ?? 0,
+          result.registration.seats,
+        ),
         holdExpiresInMs:
           result.registration.status === MeetupRegistrationStatus.PENDING_PAYMENT
             ? MEETUP_PENDING_PAYMENT_TTL_MS
@@ -324,7 +338,7 @@ meetupsRouter.post(
       }
       const id = String(req.params.id);
       const reg = await assertPayableRegistration(id, req.userId!);
-      const money = meetupMoney(reg.meetup.ticketAmount, reg.seats);
+      const money = heldQuote(reg, reg.meetup.ticketAmount, reg.seats);
       const order = await createRazorpayOrder({
         amountInr: money.total,
         receipt: reg.id,
@@ -403,7 +417,7 @@ meetupsRouter.post(
       if (!valid) throw new AppError("Invalid payment signature", 400);
 
       const payable = await assertPayableRegistration(id, req.userId!);
-      const money = meetupMoney(payable.meetup.ticketAmount, payable.seats);
+      const money = heldQuote(payable, payable.meetup.ticketAmount, payable.seats);
       try {
         await assertRazorpayPaymentMatchesOrder({
           orderId: body.razorpay_order_id,

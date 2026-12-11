@@ -36,6 +36,12 @@ export type BookingRuleInput = {
   bookingType: BookingType | string;
   seatsBooked: number;
   seatsLeft: number;
+  /** Table size; a squad can take the whole table. */
+  capacity: number;
+  /** Close the table's remaining seats to strangers. */
+  lockRemaining?: boolean;
+  /** Seats already held by other guests on this table. */
+  othersHolding?: number;
   userGender?: string | null;
   womenHolding?: number;
   menHolding?: number;
@@ -48,6 +54,7 @@ export function assertBookingAllowed(input: BookingRuleInput): void {
 
   if (seats < 1) throw new Error("At least 1 seat is required");
   if (seats > input.seatsLeft) throw new Error("Not enough seats left on this table");
+  if (input.lockRemaining) assertPrivateLockAllowed(input);
 
   if (type === NytoTableType.SINGLES) {
     if (bookingType !== BookingType.SOLO && bookingType !== "SOLO") {
@@ -83,17 +90,38 @@ export function assertBookingAllowed(input: BookingRuleInput): void {
     }
   }
 
-  // Weekly + Women-Led: Solo or group of 2–3. Private full-table (6) is deferred.
+  // Weekly + Women-Led: solo, or a duo/squad of 2 up to the whole table.
   if (bookingType === BookingType.SOLO || bookingType === "SOLO") {
     if (seats !== 1) throw new Error("Solo booking must be 1 seat");
     return;
   }
   if (bookingType === BookingType.GROUP || bookingType === "GROUP") {
-    if (seats < 2 || seats > 3) {
-      throw new Error("Group booking must be 2 or 3 seats");
+    if (seats < 2 || seats > input.capacity) {
+      throw new Error(`A group booking is 2 to ${input.capacity} seats`);
     }
     return;
   }
 
   throw new Error("This table does not accept that booking type");
+}
+
+/**
+ * A private lock closes every seat the group doesn't fill, so it is only
+ * offered to a group that would otherwise share the table with strangers:
+ * a Weekly or Women-Led table nobody else has joined yet.
+ */
+function assertPrivateLockAllowed(input: BookingRuleInput): void {
+  const type = input.tableType;
+  if (type !== NytoTableType.WEEKLY && type !== NytoTableType.WOMEN_LED) {
+    throw new Error("Only Weekly and Women-Led tables can be made private");
+  }
+  if (String(input.bookingType) !== BookingType.GROUP) {
+    throw new Error("Only a group booking can lock the table");
+  }
+  if ((input.othersHolding ?? 0) > 0) {
+    throw new Error("Others have already joined this table, so it can't be made private");
+  }
+  if (input.seatsBooked >= input.capacity) {
+    throw new Error("Your group already fills the table");
+  }
 }

@@ -17,60 +17,51 @@ export type TableChatWindow = {
 
 type TableLike = Pick<SupperTable, "startsAt" | "status">;
 
-export function getTableChatWindow(table: TableLike, now = new Date()): TableChatWindow {
+const HOUR_MS = 60 * 60 * 1000;
+
+/**
+ * The life of any group chat: open until the event ends, then a grace period
+ * for "thanks, that was fun", then read-only. A cancelled plan is read-only
+ * at once. [endsAt] overrides the default event length when a plan has one.
+ */
+export function computeChatWindow(
+  input: { startsAt: Date; endsAt?: Date | null; cancelled: boolean },
+  now = new Date(),
+): TableChatWindow {
   const eventDurationHours = env.TABLE_EVENT_DURATION_HOURS;
   const gracePeriodHours = env.TABLE_CHAT_GRACE_PERIOD_HOURS;
 
-  const startsAt = new Date(table.startsAt);
-  const eventEndsAt = new Date(
-    startsAt.getTime() + eventDurationHours * 60 * 60 * 1000,
-  );
-  const chatClosesAt = new Date(
-    eventEndsAt.getTime() + gracePeriodHours * 60 * 60 * 1000,
-  );
+  const eventEndsAt =
+    input.endsAt ??
+    new Date(new Date(input.startsAt).getTime() + eventDurationHours * HOUR_MS);
+  const chatClosesAt = new Date(eventEndsAt.getTime() + gracePeriodHours * HOUR_MS);
 
-  // Cancelled tables are always disabled for messaging.
-  if (table.status === ("CANCELLED" as TableStatus)) {
-    return {
-      state: "DISABLED",
-      canSend: false,
-      eventEndsAt: eventEndsAt.toISOString(),
-      chatClosesAt: chatClosesAt.toISOString(),
-      gracePeriodHours,
-      eventDurationHours,
-    };
-  }
-
-  if (now.getTime() < eventEndsAt.getTime()) {
-    return {
-      state: "ACTIVE",
-      canSend: true,
-      eventEndsAt: eventEndsAt.toISOString(),
-      chatClosesAt: chatClosesAt.toISOString(),
-      gracePeriodHours,
-      eventDurationHours,
-    };
-  }
-
-  if (now.getTime() < chatClosesAt.getTime()) {
-    return {
-      state: "GRACE_PERIOD",
-      canSend: true,
-      eventEndsAt: eventEndsAt.toISOString(),
-      chatClosesAt: chatClosesAt.toISOString(),
-      gracePeriodHours,
-      eventDurationHours,
-    };
-  }
+  const state: TableChatLifecycle = input.cancelled
+    ? "DISABLED"
+    : now < eventEndsAt
+      ? "ACTIVE"
+      : now < chatClosesAt
+        ? "GRACE_PERIOD"
+        : "DISABLED";
 
   return {
-    state: "DISABLED",
-    canSend: false,
+    state,
+    canSend: state !== "DISABLED",
     eventEndsAt: eventEndsAt.toISOString(),
     chatClosesAt: chatClosesAt.toISOString(),
     gracePeriodHours,
     eventDurationHours,
   };
+}
+
+export function getTableChatWindow(table: TableLike, now = new Date()): TableChatWindow {
+  return computeChatWindow(
+    {
+      startsAt: table.startsAt,
+      cancelled: table.status === ("CANCELLED" as TableStatus),
+    },
+    now,
+  );
 }
 
 export function publicUserBrief(user: {
