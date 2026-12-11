@@ -80,6 +80,7 @@ describe("table inventory lock (integration)", () => {
         priceTier: PriceTier.EVENING,
         seatPrice: 999,
         capacity: 1,
+        minGuests: 1,
         tableType: NytoTableType.WEEKLY,
         paymentType: TablePaymentType.ALL_INCLUSIVE,
         status: TableStatus.OPEN,
@@ -113,7 +114,7 @@ describe("table inventory lock (integration)", () => {
           await lockSupperTableForInventory(tx, table.id);
           const peers = await tx.booking.findMany({
             where: { tableId: table.id },
-            select: { seatsBooked: true, status: true, createdAt: true },
+            select: { seatsBooked: true, lockedSeats: true, status: true, createdAt: true },
           });
           const taken = seatsHoldingCapacity(peers);
           if (taken + 1 > 1) {

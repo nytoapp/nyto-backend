@@ -13,7 +13,7 @@ import {
 } from "./bookingSeats";
 import { generateCheckInCode } from "./checkInCode";
 import { expireStalePendingHolds } from "./expireStalePendingHolds";
-import { moneyFor } from "./pricing";
+import { heldQuote } from "./pricing";
 import { lockSupperTableForInventory } from "./tableInventoryLock";
 import { isOpenForNewSeats } from "./tableInventoryStatus";
 import { AppError } from "../middleware/errorHandler";
@@ -64,7 +64,7 @@ export async function captureBookingPayment(opts: {
             payment: true,
           },
         }),
-        pricing: moneyFor(booking.table.seatPrice, booking.seatsBooked),
+        pricing: heldQuote(booking, booking.table.seatPrice, booking.seatsBooked),
         checkInCode: booking.checkInCode,
         alreadyCaptured: true as const,
       };
@@ -88,7 +88,7 @@ export async function captureBookingPayment(opts: {
     throw new AppError("This table is not open for booking", 409);
   }
 
-  const money = moneyFor(booking.table.seatPrice, booking.seatsBooked);
+  const money = heldQuote(booking, booking.table.seatPrice, booking.seatsBooked);
 
   const updated = await prisma.$transaction(async (tx) => {
     try {
@@ -127,7 +127,7 @@ export async function captureBookingPayment(opts: {
         tableId: booking.tableId,
         id: { not: booking.id },
       },
-      select: { seatsBooked: true, status: true, createdAt: true },
+      select: { seatsBooked: true, lockedSeats: true, status: true, createdAt: true },
     });
     const taken = seatsHoldingCapacity(peers);
     if (taken + fresh.seatsBooked > fresh.table.capacity) {
@@ -198,7 +198,7 @@ export async function captureBookingPayment(opts: {
           in: [BookingStatus.CONFIRMED, BookingStatus.ATTENDED],
         },
       },
-      _sum: { seatsBooked: true },
+      _sum: { seatsBooked: true, lockedSeats: true },
     });
 
     const confirmedTaken = confirmedSeats._sum.seatsBooked ?? 0;

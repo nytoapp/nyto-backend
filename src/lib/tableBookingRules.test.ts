@@ -28,6 +28,7 @@ describe("assertBookingAllowed", () => {
         bookingType: BookingType.SOLO,
         seatsBooked: 1,
         seatsLeft: 6,
+        capacity: 6,
       }),
     ).not.toThrow();
   });
@@ -39,21 +40,49 @@ describe("assertBookingAllowed", () => {
         bookingType: BookingType.SOLO,
         seatsBooked: 1,
         seatsLeft: 6,
+        capacity: 6,
         userGender: "Man",
       }),
     ).toThrow(/women/i);
   });
 
-  it("rejects private 6-seat group (deferred)", () => {
+  it("lets a squad take the whole table", () => {
     expect(() =>
       assertBookingAllowed({
         tableType: NytoTableType.WOMEN_LED,
         bookingType: BookingType.GROUP,
         seatsBooked: 6,
         seatsLeft: 6,
+        capacity: 6,
         userGender: "Woman",
       }),
-    ).toThrow(/2 or 3/);
+    ).not.toThrow();
+  });
+
+  it("caps a squad at the table size", () => {
+    expect(() => assertBookingAllowed({ tableType: NytoTableType.WEEKLY, bookingType: BookingType.GROUP, seatsBooked: 7, seatsLeft: 8, capacity: 6 })).toThrow(/2 to 6/);
+  });
+
+  describe("private lock", () => {
+    it("is allowed for a group on an empty Weekly table", () => {
+      expect(() => assertBookingAllowed({ tableType: NytoTableType.WEEKLY, bookingType: BookingType.GROUP, seatsLeft: 6, capacity: 6, seatsBooked: 4, lockRemaining: true, othersHolding: 0 })).not.toThrow();
+    });
+    it("is refused once a stranger has joined", () => {
+      expect(() => assertBookingAllowed({ tableType: NytoTableType.WEEKLY, bookingType: BookingType.GROUP, capacity: 6, seatsBooked: 3, seatsLeft: 5, lockRemaining: true, othersHolding: 1 })).toThrow(/already joined/);
+    });
+    it("is refused for a solo guest", () => {
+      expect(() =>
+        assertBookingAllowed({ tableType: NytoTableType.WEEKLY, bookingType: BookingType.SOLO, seatsBooked: 1, seatsLeft: 6, capacity: 6, lockRemaining: true }),
+      ).toThrow(/group/);
+    });
+    it("is refused when the group already fills the table", () => {
+      expect(() => assertBookingAllowed({ tableType: NytoTableType.WEEKLY, bookingType: BookingType.GROUP, seatsLeft: 6, capacity: 6, seatsBooked: 6, lockRemaining: true, othersHolding: 0 })).toThrow(/fills/);
+    });
+    it("is refused on Couples tables", () => {
+      expect(() =>
+        assertBookingAllowed({ tableType: NytoTableType.COUPLES, bookingType: BookingType.COUPLE, seatsBooked: 2, seatsLeft: 6, capacity: 6, lockRemaining: true }),
+      ).toThrow(/private/);
+    });
   });
 
   it("requires couple bookings of 2 seats", () => {
@@ -63,6 +92,7 @@ describe("assertBookingAllowed", () => {
         bookingType: BookingType.COUPLE,
         seatsBooked: 1,
         seatsLeft: 6,
+        capacity: 6,
       }),
     ).toThrow(/2 seats/);
   });
@@ -74,6 +104,7 @@ describe("assertBookingAllowed", () => {
         bookingType: BookingType.GROUP,
         seatsBooked: 2,
         seatsLeft: 6,
+        capacity: 6,
         userGender: "Woman",
       }),
     ).toThrow(/solo/i);
@@ -86,6 +117,7 @@ describe("assertBookingAllowed", () => {
         bookingType: BookingType.SOLO,
         seatsBooked: 1,
         seatsLeft: 3,
+        capacity: 6,
         userGender: "Woman",
         womenHolding: 3,
         menHolding: 0,

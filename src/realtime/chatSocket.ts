@@ -3,6 +3,7 @@ import { Server } from "socket.io";
 import { env } from "../config/env";
 import { isSessionActive, verifyAccessToken } from "../lib/tokens";
 import { prisma } from "../lib/prisma";
+import { isGroupMember } from "../lib/chats/groupChannels";
 
 let chatIo: Server | null = null;
 
@@ -71,6 +72,35 @@ export function attachChatSocket(httpServer: HttpServer): Server {
           ok: false,
           error: err instanceof Error ? err.message : "Join failed",
         });
+      }
+    });
+
+    // Meetup group chats (Chats redesign): the room is joinable by anyone
+    // seated in the meetup, the host included.
+    socket.on("meetup.join", async (raw: unknown, ack?: (res: unknown) => void) => {
+      try {
+        const meetupId =
+          raw && typeof raw === "object" && "meetupId" in raw
+            ? String((raw as { meetupId: string }).meetupId)
+            : "";
+        if (!meetupId) {
+          ack?.({ ok: false, error: "meetupId required" });
+          return;
+        }
+        if (!(await isGroupMember({ kind: "MEETUP", id: meetupId }, userId))) {
+          ack?.({ ok: false, error: "Forbidden" });
+          return;
+        }
+        await socket.join(`meetup:${meetupId}`);
+        ack?.({ ok: true, meetupId });
+      } catch (err) {
+        ack?.({ ok: false, error: err instanceof Error ? err.message : "Join failed" });
+      }
+    });
+
+    socket.on("meetup.leave", (raw: unknown) => {
+      if (raw && typeof raw === "object" && "meetupId" in raw) {
+        void socket.leave(`meetup:${String((raw as { meetupId: string }).meetupId)}`);
       }
     });
 

@@ -14,6 +14,7 @@ import {
   emitInventorySeats,
 } from "./opsEvents";
 import { claimAndRefundPayment } from "./paymentRefund";
+import { cancelTerms, lockedMessage } from "./cancellationPolicy";
 import { isOpenForNewSeats } from "./tableInventoryStatus";
 
 async function refreshTableOpenStatus(tableId: string): Promise<void> {
@@ -21,7 +22,7 @@ async function refreshTableOpenStatus(tableId: string): Promise<void> {
     where: { id: tableId },
     include: {
       bookings: {
-        select: { seatsBooked: true, status: true, createdAt: true },
+        select: { seatsBooked: true, lockedSeats: true, status: true, createdAt: true },
       },
     },
   });
@@ -120,15 +121,23 @@ export async function cancelBookingAsUser(
     throw new AppError("Booking cannot be cancelled");
   }
 
-  if (
-    booking.status === BookingStatus.CONFIRMED &&
-    booking.table.startsAt <= new Date()
-  ) {
-    throw new AppError("Cannot cancel after the table has started");
-  }
-
+  // An unpaid hold can always be released; a confirmed seat follows the
+  // cancellation policy, and the refund owed is fixed now.
   const wasCaptured = booking.payment?.status === PaymentStatus.CAPTURED;
-  const paymentSlice = booking.payment;
+  let paymentSlice = booking.payment;
+  if (booking.status === BookingStatus.CONFIRMED) {
+    const terms = cancelTerms({
+      startsAt: booking.table.startsAt,
+      paid: wasCaptured ? (booking.payment?.amount ?? 0) : 0,
+    });
+    if (!terms.allowed) throw new AppError(lockedMessage(), 409);
+    if (wasCaptured && booking.payment) {
+      paymentSlice = await prisma.payment.update({
+        where: { id: booking.payment.id },
+        data: { refundAmount: terms.refundAmount },
+      });
+    }
+  }
 
   // Cancel in DB first so a failed refund cannot leave an "active" paid seat.
   const updated = await prisma.$transaction(async (tx) => {

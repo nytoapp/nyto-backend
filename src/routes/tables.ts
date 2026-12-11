@@ -35,6 +35,7 @@ export const tablesRouter = Router();
 
 const bookingSelect = {
   seatsBooked: true,
+  lockedSeats: true,
   status: true,
   createdAt: true,
   bookingType: true,
@@ -43,6 +44,7 @@ const bookingSelect = {
 
 type BookingRow = {
   seatsBooked: number;
+  lockedSeats: number;
   status: BookingStatus;
   createdAt: Date;
   bookingType?: string;
@@ -227,6 +229,7 @@ tablesRouter.get("/", optionalAuth, async (req: AuthedRequest, res, next) => {
             status: true,
             createdAt: true,
             seatsBooked: true,
+            lockedSeats: true,
           },
         })
       : [];

@@ -14,7 +14,12 @@ import {
 type PaymentRefundSlice = Pick<
   Payment,
   "id" | "amount" | "status" | "provider" | "providerRef"
->;
+> & Partial<Pick<Payment, "refundAmount">>;
+
+/** Rupees owed back: the amount fixed at cancel time, else the full payment. */
+export function amountOwed(payment: PaymentRefundSlice): number {
+  return Math.min(payment.refundAmount ?? payment.amount, payment.amount);
+}
 
 /**
  * Atomically claim a CAPTURED payment for refund, then call the PSP.
@@ -28,6 +33,8 @@ export async function claimAndRefundPayment(
   if (payment.status !== PaymentStatus.CAPTURED) {
     throw new AppError("Only captured payments can be refunded", 409);
   }
+  // A cancellation inside the no-refund window keeps the payment captured.
+  if (amountOwed(payment) <= 0) return "skipped";
 
   const claimed = await prisma.payment.updateMany({
     where: { id: payment.id, status: PaymentStatus.CAPTURED },
@@ -94,7 +101,7 @@ async function executeProviderRefund(
     try {
       await refundRazorpayPayment({
         paymentId: payment.providerRef,
-        amountInr: payment.amount,
+        amountInr: amountOwed(payment),
       });
       return "provider";
     } catch (err) {

@@ -18,7 +18,12 @@ import {
 import { cancelBookingAsUser } from "../lib/bookingLifecycle";
 import { captureBookingPayment } from "../lib/captureBookingPayment";
 import { expireStalePendingHolds } from "../lib/expireStalePendingHolds";
-import { moneyFor } from "../lib/pricing";
+import {
+  bookingSnapshotColumns,
+  heldQuote,
+  MAX_PARTY_SEATS,
+  quote,
+} from "../lib/pricing";
 import { getBookingReveal } from "../lib/tableReveal";
 import { lockSupperTableForInventory } from "../lib/tableInventoryLock";
 import {
@@ -44,7 +49,9 @@ export const bookingsRouter = Router();
 const createSchema = z.object({
   tableId: z.string().min(1),
   bookingType: z.enum(["SOLO", "GROUP", "COUPLE"]),
-  seatsBooked: z.number().int().min(1).max(3),
+  seatsBooked: z.number().int().min(1).max(MAX_PARTY_SEATS),
+  /** Close the rest of the table to strangers (squads on an empty table). */
+  lockRemaining: z.boolean().optional().default(false),
 });
 
 const paySchema = z.object({
@@ -161,6 +168,7 @@ bookingsRouter.post(
               bookings: {
                 select: {
                   seatsBooked: true,
+                  lockedSeats: true,
                   status: true,
                   createdAt: true,
                   bookingType: true,
@@ -220,6 +228,9 @@ bookingsRouter.post(
               bookingType: body.bookingType,
               seatsBooked: body.seatsBooked,
               seatsLeft,
+              capacity: table.capacity,
+              lockRemaining: body.lockRemaining,
+              othersHolding: seatsTaken,
               userGender: user?.gender,
               womenHolding,
               menHolding,
@@ -252,14 +263,21 @@ bookingsRouter.post(
             throw new AppError("Not enough seats left on this table", 409);
           }
 
-          const pricing = moneyFor(table.seatPrice, body.seatsBooked);
+          const lockedSeats = body.lockRemaining ? seatsLeft - body.seatsBooked : 0;
+          const pricing = quote({
+            unitPrice: table.seatPrice,
+            seats: body.seatsBooked,
+            privateHold: lockedSeats > 0,
+          });
           const created = await tx.booking.create({
             data: {
               userId,
               tableId: table.id,
               bookingType: body.bookingType as BookingType,
               seatsBooked: body.seatsBooked,
+              lockedSeats,
               status: BookingStatus.PENDING_PAYMENT,
+              ...bookingSnapshotColumns(pricing),
             },
             include: {
               table: { include: { venue: true } },
@@ -304,7 +322,7 @@ bookingsRouter.post(
 
       const id = String(req.params.id);
       const booking = await assertPayableBooking(id, req.userId!);
-      const money = moneyFor(booking.table.seatPrice, booking.seatsBooked);
+      const money = heldQuote(booking, booking.table.seatPrice, booking.seatsBooked);
 
       const order = await createRazorpayOrder({
         amountInr: money.total,
@@ -388,7 +406,7 @@ bookingsRouter.post(
       if (!valid) throw new AppError("Invalid payment signature", 400);
 
       const payable = await assertPayableBooking(id, req.userId!);
-      const money = moneyFor(payable.table.seatPrice, payable.seatsBooked);
+      const money = heldQuote(payable, payable.table.seatPrice, payable.seatsBooked);
       try {
         await assertRazorpayPaymentMatchesOrder({
           orderId: body.razorpay_order_id,
@@ -511,7 +529,7 @@ bookingsRouter.get("/:id", async (req: AuthedRequest, res, next) => {
     if (!booking) throw new AppError("Booking not found", 404);
     if (booking.userId !== req.userId) throw new AppError("Forbidden", 403);
 
-    const money = moneyFor(booking.table.seatPrice, booking.seatsBooked);
+    const money = heldQuote(booking, booking.table.seatPrice, booking.seatsBooked);
     res.json({
       ok: true,
       booking,

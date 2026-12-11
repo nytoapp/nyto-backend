@@ -134,6 +134,14 @@ enum DirectThreadStatus {
   DECLINED
 }
 
+/// The three kinds of conversation a member can read: a table group, a
+/// meetup group, or a private one-to-one thread.
+enum ChatChannelKind {
+  TABLE
+  MEETUP
+  DIRECT
+}
+
 enum HostApplicationStatus {
   PENDING
   APPROVED
@@ -217,29 +225,31 @@ model User {
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
-  profile            CompatibilityProfile?
-  identityChecks     IdentityVerification[]
-  bookings           Booking[]
-  groupMemberships   BookingGroupMember[]
-  tableMemberships   TableMember[]
-  chatMessages       ChatMessage[]
-  dmLow              DirectThread[]         @relation("DmLow")
-  dmHigh             DirectThread[]         @relation("DmHigh")
-  dmMessages         DirectMessage[]
-  blocks             UserBlock[]            @relation("Blocker")
-  blockedBy          UserBlock[]            @relation("Blocked")
-  connectionSignals  ConnectionSignal[]     @relation("FromUser")
-  receivedSignals    ConnectionSignal[]     @relation("ToUser")
-  badges             UserBadge[]
-  authSessions       AuthSession[]
-  venueStaff         VenueStaff[]
-  supportTicketsFiled SupportTicket[] @relation("SupportStaff")
-  supportTicketsGuest SupportTicket[] @relation("SupportGuest")
-  hostApplications   HostApplication[]
-  meetupGroupsHosted Meetup[]               @relation("MeetupHost")
-  meetupGroupMembers MeetupGroupMember[]
+  profile             CompatibilityProfile?
+  identityChecks      IdentityVerification[]
+  bookings            Booking[]
+  groupMemberships    BookingGroupMember[]
+  tableMemberships    TableMember[]
+  chatMessages        ChatMessage[]
+  dmLow               DirectThread[]         @relation("DmLow")
+  dmHigh              DirectThread[]         @relation("DmHigh")
+  dmMessages          DirectMessage[]
+  blocks              UserBlock[]            @relation("Blocker")
+  blockedBy           UserBlock[]            @relation("Blocked")
+  connectionSignals   ConnectionSignal[]     @relation("FromUser")
+  receivedSignals     ConnectionSignal[]     @relation("ToUser")
+  badges              UserBadge[]
+  authSessions        AuthSession[]
+  venueStaff          VenueStaff[]
+  supportTicketsFiled SupportTicket[]        @relation("SupportStaff")
+  supportTicketsGuest SupportTicket[]        @relation("SupportGuest")
+  hostApplications    HostApplication[]
+  meetupGroupsHosted  Meetup[]               @relation("MeetupHost")
+  ownedClubs          MeetupGroup[]          @relation("ClubOwner")
+  meetupGroupMembers  MeetupGroupMember[]
   meetupRegistrations MeetupRegistration[]
-  meetupMessages     MeetupMessage[]
+  meetupMessages      MeetupMessage[]
+  chatReadCursors     ChatReadCursor[]
 
   @@map("users")
 }
@@ -303,16 +313,16 @@ model IdentityVerification {
 }
 
 model CompatibilityProfile {
-  id                 String            @id @default(cuid())
-  userId             String            @unique
-  energyLevel        Int
-  humorStyle         Int
-  conversationDepth  Int
-  opennessToNew      Int
-  adventurousness    Int
-  dietaryPreference  DietaryPreference
-  createdAt          DateTime          @default(now())
-  updatedAt          DateTime          @updatedAt
+  id                String            @id @default(cuid())
+  userId            String            @unique
+  energyLevel       Int
+  humorStyle        Int
+  conversationDepth Int
+  opennessToNew     Int
+  adventurousness   Int
+  dietaryPreference DietaryPreference
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -320,23 +330,27 @@ model CompatibilityProfile {
 }
 
 model Venue {
-  id          String   @id @default(cuid())
-  name        String
-  address     String
-  city        String
+  id            String        @id @default(cuid())
+  name          String
+  address       String
+  city          String
   /// Neighbourhood within the city (e.g. Madhapur). Used for Home area filters.
-  area        String?
-  lat         Float?
-  lng         Float?
-  isActive    Boolean  @default(true)
+  area          String?
+  lat           Float?
+  lng           Float?
+  isActive      Boolean       @default(true)
   /// NYTO curated vs partner-hosted. Drives who may publish menus/nights.
-  hostedBy    VenueHostedBy @default(NYTO)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  hostedBy      VenueHostedBy @default(NYTO)
+  /// Hero photo for Explore cards (https URL or bundled asset://key).
+  coverImageUrl String?
+  /// Additional venue photos for the detail gallery.
+  photoUrls     String[]      @default([])
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
 
-  menus  VenueMenu[]
-  tables SupperTable[]
-  staff  VenueStaff[]
+  menus            VenueMenu[]
+  tables           SupperTable[]
+  staff            VenueStaff[]
   hostApplications HostApplication[]
   supportTickets   SupportTicket[]
   meetups          Meetup[]
@@ -428,17 +442,17 @@ model HostApplication {
 }
 
 model VenueMenu {
-  id            String             @id @default(cuid())
+  id            String            @id @default(cuid())
   venueId       String
   name          String
   /// Courses + notes only. Status/categories live in first-class columns.
   description   String?
   dietaryType   DietaryPreference
   costPerHead   Int
-  publishStatus MenuPublishStatus  @default(DRAFT)
-  categories    NytoTableType[]    @default([])
-  createdAt     DateTime           @default(now())
-  updatedAt     DateTime           @updatedAt
+  publishStatus MenuPublishStatus @default(DRAFT)
+  categories    NytoTableType[]   @default([])
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
 
   venue  Venue         @relation(fields: [venueId], references: [id], onDelete: Cascade)
   tables SupperTable[]
@@ -449,27 +463,35 @@ model VenueMenu {
 
 /// A scheduled table night (up to 6 seats).
 model SupperTable {
-  id                String           @id @default(cuid())
-  venueId           String
-  menuId            String?
-  startsAt          DateTime
+  id               String           @id @default(cuid())
+  venueId          String
+  menuId           String?
+  startsAt         DateTime
   /// When guests may pay/book. Before this, table is visible but locked.
-  bookingOpensAt    DateTime
-  priceTier         PriceTier
-  seatPrice         Int
-  tableType         NytoTableType    @default(WEEKLY)
-  paymentType       TablePaymentType @default(ALL_INCLUSIVE)
-  status            TableStatus      @default(OPEN)
-  genderPreference  GenderPreference @default(BALANCED)
-  capacity          Int              @default(6)
-  vibeCopy          String?
-  inclusions        String[]         @default([])
-  reviewedBy        String?
-  reviewedAt        DateTime?
-  revealedAt        DateTime?
-  icebreakers       String[]
-  createdAt         DateTime         @default(now())
-  updatedAt         DateTime         @updatedAt
+  bookingOpensAt   DateTime
+  priceTier        PriceTier
+  seatPrice        Int
+  tableType        NytoTableType    @default(WEEKLY)
+  paymentType      TablePaymentType @default(ALL_INCLUSIVE)
+  status           TableStatus      @default(OPEN)
+  genderPreference GenderPreference @default(BALANCED)
+  capacity         Int              @default(6)
+  vibeCopy         String?
+  inclusions       String[]         @default([])
+  reviewedBy       String?
+  reviewedAt       DateTime?
+  revealedAt       DateTime?
+  icebreakers      String[]
+  /// Explore presentation. Title falls back to venue + table type when null.
+  title            String?
+  coverImageUrl    String?
+  photoUrls        String[]         @default([])
+  arrivalNote      String?
+  dressCode        String?
+  /// Seats that must be filled for the table to run (low-crowd protection).
+  minGuests        Int              @default(4)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
 
   venue             Venue              @relation(fields: [venueId], references: [id])
   menu              VenueMenu?         @relation(fields: [menuId], references: [id])
@@ -486,23 +508,35 @@ model SupperTable {
 }
 
 model Booking {
-  id              String        @id @default(cuid())
-  userId          String
-  tableId         String
-  bookingType     BookingType   @default(SOLO)
-  status          BookingStatus @default(PENDING_PAYMENT)
-  seatsBooked     Int           @default(1)
-  amountPaid      Int?
-  paidAt          DateTime?
+  id             String        @id @default(cuid())
+  userId         String
+  tableId        String
+  bookingType    BookingType   @default(SOLO)
+  status         BookingStatus @default(PENDING_PAYMENT)
+  seatsBooked    Int           @default(1)
+  /// Empty seats this group closed off ("lock the rest of the table") so no
+  /// stranger is matched in. They hold capacity exactly like booked seats.
+  lockedSeats    Int           @default(0)
+  amountPaid     Int?
+  /// Price snapshot taken when the seats are held, in whole rupees. The
+  /// payment is charged from these, so a later price or offer change never
+  /// alters what this guest was quoted. Null on rows from before snapshots.
+  subtotalAmount Int?
+  discountPct    Int?
+  discountAmount Int?
+  holdFeeAmount  Int?
+  gstAmount      Int?
+  totalAmount    Int?
+  paidAt         DateTime?
   /// Legacy short ref kept for older clients; prefer Payment.providerRef.
-  paymentRef      String?
+  paymentRef     String?
   /// Short code shown / QR'd at the venue door after payment.
-  checkInCode     String?       @unique
-  checkedInAt     DateTime?
-  cancelledAt     DateTime?
-  cancelReason    String?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  checkInCode    String?       @unique
+  checkedInAt    DateTime?
+  cancelledAt    DateTime?
+  cancelReason   String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
 
   user           User                 @relation(fields: [userId], references: [id])
   table          SupperTable          @relation(fields: [tableId], references: [id])
@@ -518,19 +552,24 @@ model Booking {
 /// Ledger row for money against a table booking OR meetup registration.
 /// Exactly one of bookingId / meetupRegistrationId must be set (enforced in SQL).
 model Payment {
-  id                    String          @id @default(cuid())
-  bookingId             String?         @unique
-  meetupRegistrationId  String?         @unique
-  amount                Int
-  currency              String          @default("INR")
-  status                PaymentStatus   @default(PENDING)
-  method                PaymentMethod   @default(UNKNOWN)
-  provider              PaymentProvider @default(STUB)
-  providerRef           String?
-  capturedAt            DateTime?
-  refundedAt            DateTime?
-  createdAt             DateTime        @default(now())
-  updatedAt             DateTime        @updatedAt
+  id                   String          @id @default(cuid())
+  bookingId            String?         @unique
+  meetupRegistrationId String?         @unique
+  amount               Int
+  currency             String          @default("INR")
+  status               PaymentStatus   @default(PENDING)
+  method               PaymentMethod   @default(UNKNOWN)
+  provider             PaymentProvider @default(STUB)
+  providerRef          String?
+  capturedAt           DateTime?
+  /// Rupees owed back, decided once when the guest cancels (from the
+  /// cancellation policy) and never recalculated, so a retried refund pays
+  /// what the guest was promised. Null means the full amount (admin, venue
+  /// and table-cancelled refunds). Zero means nothing is owed.
+  refundAmount         Int?
+  refundedAt           DateTime?
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
 
   booking            Booking?            @relation(fields: [bookingId], references: [id], onDelete: Cascade)
   meetupRegistration MeetupRegistration? @relation(fields: [meetupRegistrationId], references: [id], onDelete: Cascade)
@@ -554,13 +593,13 @@ model BookingGroupMember {
 }
 
 model TableMember {
-  id                 String   @id @default(cuid())
+  id                 String    @id @default(cuid())
   tableId            String
   userId             String
   oneLineDescription String?
-  attended           Boolean  @default(false)
+  attended           Boolean   @default(false)
   attendedAt         DateTime?
-  createdAt          DateTime @default(now())
+  createdAt          DateTime  @default(now())
 
   table SupperTable @relation(fields: [tableId], references: [id], onDelete: Cascade)
   user  User        @relation(fields: [userId], references: [id])
@@ -570,13 +609,13 @@ model TableMember {
 }
 
 model ChatMessage {
-  id               String   @id @default(cuid())
-  tableId          String
-  senderId         String
-  body             String
+  id              String   @id @default(cuid())
+  tableId         String
+  senderId        String
+  body            String
   /// Client-generated id for send idempotency (optional).
-  clientMessageId  String?
-  createdAt        DateTime @default(now())
+  clientMessageId String?
+  createdAt       DateTime @default(now())
 
   table  SupperTable @relation(fields: [tableId], references: [id], onDelete: Cascade)
   sender User        @relation(fields: [senderId], references: [id])
@@ -588,13 +627,18 @@ model ChatMessage {
 
 /// 1-to-1 thread. PENDING = message request until the other person accepts or replies.
 model DirectThread {
-  id            String              @id @default(cuid())
+  id            String             @id @default(cuid())
   userLowId     String
   userHighId    String
   initiatedById String
-  status        DirectThreadStatus  @default(PENDING)
-  createdAt     DateTime            @default(now())
-  updatedAt     DateTime            @updatedAt
+  status        DirectThreadStatus @default(PENDING)
+  /// The plan both people were confirmed on when the first hello was sent.
+  /// Shown on the request card ("From Supper at Ameerpet"). Null on threads
+  /// opened before pre-event hellos existed.
+  originKind    ChatChannelKind?
+  originId      String?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
 
   userLow  User            @relation("DmLow", fields: [userLowId], references: [id], onDelete: Cascade)
   userHigh User            @relation("DmHigh", fields: [userHighId], references: [id], onDelete: Cascade)
@@ -620,6 +664,22 @@ model DirectMessage {
   @@index([threadId, createdAt])
   @@index([threadId, clientMessageId])
   @@map("direct_messages")
+}
+
+/// How far one member has read in one conversation. Unread counts are the
+/// messages from others created after lastReadAt. One row per member per
+/// channel, written when the conversation is open on their screen.
+model ChatReadCursor {
+  userId     String
+  kind       ChatChannelKind
+  channelId  String
+  lastReadAt DateTime
+  updatedAt  DateTime        @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, kind, channelId])
+  @@map("chat_read_cursors")
 }
 
 model UserBlock {
@@ -678,28 +738,39 @@ model UserBadge {
 }
 
 model MeetupGroup {
-  id          String   @id @default(cuid())
-  name        String
-  slug        String   @unique
-  description String?
-  interests   String[] @default([])
-  city        String   @default("Hyderabad")
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id             String    @id @default(cuid())
+  name           String
+  slug           String    @unique
+  description    String?
+  interests      String[]  @default([])
+  city           String    @default("Hyderabad")
+  isActive       Boolean   @default(true)
+  /// Club page: hero photo, one-line pitch and a short news post.
+  coverImageUrl  String?
+  tagline        String?
+  latestUpdate   String?
+  latestUpdateAt DateTime?
+  /// Shown with a tick in the Clubs directory; set by NYTO ops only.
+  verified       Boolean   @default(false)
+  /// The organizer who runs this club, if any. NYTO-run groups have none.
+  ownerUserId    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
+  owner   User?               @relation("ClubOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
   members MeetupGroupMember[]
   meetups Meetup[]
 
+  @@index([ownerUserId])
   @@index([isActive, city])
   @@map("meetup_groups")
 }
 
 model MeetupGroupMember {
-  id        String   @id @default(cuid())
-  groupId   String
-  userId    String
-  joinedAt  DateTime @default(now())
+  id       String   @id @default(cuid())
+  groupId  String
+  userId   String
+  joinedAt DateTime @default(now())
 
   group MeetupGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
   user  User        @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -728,36 +799,62 @@ model Meetup {
   /// Ticket base amount in INR (before GST). 0 for FREE.
   ticketAmount   Int          @default(0)
   currency       String       @default("INR")
+  /// Explore presentation and rules.
+  subtitle       String?
+  coverImageUrl  String?
+  photoUrls      String[]     @default([])
+  arrivalNote    String?
+  dressCode      String?
+  inclusions     String[]     @default([])
+  /// Short billing line, e.g. "Cover + 1 drink".
+  paymentNote    String?
+  minGuests      Int          @default(2)
+  hostType       PlanHostType @default(COMMUNITY)
+  audience       PlanAudience @default(OPEN)
+  mode           PlanMode     @default(SEATS)
+  /// Neighbourhood for plans with no linked venue (member-hosted plans).
+  area           String?
+  /// When registration opens. Null = open as soon as published.
+  bookingOpensAt DateTime?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
-  group          MeetupGroup           @relation(fields: [groupId], references: [id], onDelete: Cascade)
-  venue          Venue?                @relation(fields: [venueId], references: [id], onDelete: SetNull)
-  host           User?                 @relation("MeetupHost", fields: [hostUserId], references: [id], onDelete: SetNull)
-  registrations  MeetupRegistration[]
-  messages       MeetupMessage[]
+  group         MeetupGroup          @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  venue         Venue?               @relation(fields: [venueId], references: [id], onDelete: SetNull)
+  host          User?                @relation("MeetupHost", fields: [hostUserId], references: [id], onDelete: SetNull)
+  registrations MeetupRegistration[]
+  messages      MeetupMessage[]
 
   @@index([status, startsAt])
   @@index([groupId, startsAt])
   @@index([venueId, startsAt])
   @@index([kind, status])
+  @@index([status, bookingOpensAt])
   @@map("meetups")
 }
 
 model MeetupRegistration {
-  id           String                    @id @default(cuid())
-  meetupId     String
-  userId       String
-  status       MeetupRegistrationStatus  @default(PENDING_PAYMENT)
-  seats        Int                       @default(1)
-  amountPaid   Int?
-  checkInCode  String?                   @unique
-  paidAt       DateTime?
-  checkedInAt  DateTime?
-  cancelledAt  DateTime?
-  cancelReason String?
-  createdAt    DateTime                  @default(now())
-  updatedAt    DateTime                  @updatedAt
+  id             String                   @id @default(cuid())
+  meetupId       String
+  userId         String
+  status         MeetupRegistrationStatus @default(PENDING_PAYMENT)
+  seats          Int                      @default(1)
+  amountPaid     Int?
+  /// Price snapshot taken when the seats are held, in whole rupees. The
+  /// payment is charged from these, so a later price or offer change never
+  /// alters what this guest was quoted. Null on rows from before snapshots.
+  subtotalAmount Int?
+  discountPct    Int?
+  discountAmount Int?
+  gstAmount      Int?
+  totalAmount    Int?
+  checkInCode    String?                  @unique
+  paidAt         DateTime?
+  checkedInAt    DateTime?
+  cancelledAt    DateTime?
+  cancelReason   String?
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
 
   meetup  Meetup   @relation(fields: [meetupId], references: [id], onDelete: Cascade)
   user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -783,4 +880,27 @@ model MeetupMessage {
   @@index([meetupId, createdAt])
   @@index([meetupId, clientMessageId])
   @@map("meetup_messages")
+}
+
+/// Who runs a plan, shown as the badge on Explore cards.
+enum PlanHostType {
+  NYTO_ORIGINAL
+  COMMUNITY
+  VENUE
+  MEMBER
+}
+
+/// SEATS: spots are bookable now. FIND_COMPANY: free; people match first,
+/// then buy their own seats together in the group chat.
+enum PlanMode {
+  SEATS
+  FIND_COMPANY
+}
+
+/// Who a plan is for (the Group type filter on Explore).
+enum PlanAudience {
+  OPEN
+  SOLO
+  COUPLES
+  WOMEN_LED
 }

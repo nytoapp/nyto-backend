@@ -9,8 +9,10 @@ import {
 } from "@prisma/client";
 import { prisma } from "./prisma";
 import { generateCheckInCode } from "./checkInCode";
-import { moneyFor } from "./pricing";
+import { heldQuote, MAX_PARTY_SEATS, moneyFor, quote, snapshotColumns } from "./pricing";
 import { AppError } from "../middleware/errorHandler";
+import { cancelTerms, lockedMessage } from "./cancellationPolicy";
+import { claimAndRefundPayment } from "./paymentRefund";
 
 type Tx = Prisma.TransactionClient;
 
@@ -174,7 +176,13 @@ export async function registerForMeetup(opts: {
   meetupId: string;
   userId: string;
   verificationApproved: boolean;
+  /** Party size: the guest plus friends they're booking for. */
+  seats?: number;
 }) {
+  const seats = opts.seats ?? 1;
+  if (!Number.isInteger(seats) || seats < 1 || seats > MAX_PARTY_SEATS) {
+    throw new AppError(`Book between 1 and ${MAX_PARTY_SEATS} spots`, 400);
+  }
   await expireStaleMeetupHolds({ userId: opts.userId });
 
   if (!opts.verificationApproved) {
@@ -182,6 +190,8 @@ export async function registerForMeetup(opts: {
   }
 
   return prisma.$transaction(async (tx) => {
+    // Serialize holds on this meetup so two guests can't take the last spot.
+    await tx.$queryRaw`SELECT id FROM meetups WHERE id = ${opts.meetupId} FOR UPDATE`;
     const meetup = await tx.meetup.findUnique({
       where: { id: opts.meetupId },
       include: {
@@ -197,6 +207,9 @@ export async function registerForMeetup(opts: {
     }
     if (meetup.startsAt.getTime() <= Date.now()) {
       throw new AppError("Meetup has already started", 409);
+    }
+    if (meetup.hostUserId === opts.userId) {
+      throw new AppError("You are hosting this plan", 409);
     }
 
     const existing = await tx.meetupRegistration.findUnique({
@@ -217,11 +230,14 @@ export async function registerForMeetup(opts: {
     const taken = seatsHoldingMeetup(
       meetup.registrations.filter((r) => r.userId !== opts.userId),
     );
-    if (taken + 1 > meetup.capacity) {
-      throw new AppError("Meetup is full", 409);
+    const left = meetup.capacity - taken;
+    if (left <= 0) throw new AppError("Meetup is full", 409);
+    if (seats > left) {
+      throw new AppError(`Only ${left} ${left === 1 ? "spot" : "spots"} left`, 409);
     }
 
     const isFree = meetup.kind === MeetupKind.FREE || meetup.ticketAmount <= 0;
+    const price = snapshotColumns(quote({ unitPrice: isFree ? 0 : meetup.ticketAmount, seats }));
     const checkInCode = isFree
       ? await uniqueMeetupCheckInCode(tx)
       : null;
@@ -233,7 +249,8 @@ export async function registerForMeetup(opts: {
           status: isFree
             ? MeetupRegistrationStatus.CONFIRMED
             : MeetupRegistrationStatus.PENDING_PAYMENT,
-          seats: 1,
+          seats,
+          ...price,
           amountPaid: isFree ? 0 : null,
           paidAt: isFree ? new Date() : null,
           checkInCode: isFree ? checkInCode : existing.checkInCode,
@@ -252,7 +269,8 @@ export async function registerForMeetup(opts: {
         status: isFree
           ? MeetupRegistrationStatus.CONFIRMED
           : MeetupRegistrationStatus.PENDING_PAYMENT,
-        seats: 1,
+        seats,
+        ...price,
         amountPaid: isFree ? 0 : null,
         paidAt: isFree ? new Date() : null,
         checkInCode,
@@ -287,7 +305,7 @@ export async function captureMeetupPayment(opts: {
     ) {
       return {
         registration: reg,
-        pricing: meetupMoney(reg.meetup.ticketAmount, reg.seats),
+        pricing: heldQuote(reg, reg.meetup.ticketAmount, reg.seats),
         checkInCode: reg.checkInCode,
         alreadyCaptured: true as const,
       };
@@ -299,7 +317,7 @@ export async function captureMeetupPayment(opts: {
     throw new AppError("Registration is not awaiting payment");
   }
 
-  const money = meetupMoney(reg.meetup.ticketAmount, reg.seats);
+  const money = heldQuote(reg, reg.meetup.ticketAmount, reg.seats);
 
   const updated = await prisma.$transaction(async (tx) => {
     const holding = await tx.meetupRegistration.findMany({
@@ -375,6 +393,13 @@ export async function captureMeetupPayment(opts: {
   };
 }
 
+/**
+ * A guest cancels their meetup spot. An unpaid hold is simply released. A
+ * confirmed spot follows the cancellation policy (lib/cancellationPolicy):
+ * the refund owed is fixed in the same transaction as the cancellation, then
+ * paid out. If the payout fails the spot stays cancelled and cancelling again
+ * retries the refund for the same amount.
+ */
 export async function cancelMeetupRegistrationAsUser(opts: {
   registrationId: string;
   userId: string;
@@ -386,25 +411,62 @@ export async function cancelMeetupRegistrationAsUser(opts: {
   });
   if (!reg) throw new AppError("Registration not found", 404);
   if (reg.userId !== opts.userId) throw new AppError("Forbidden", 403);
+
   if (reg.status === MeetupRegistrationStatus.CANCELLED) {
+    if (reg.payment?.status === PaymentStatus.CAPTURED) await refundOrExplain(reg.payment);
     return reg;
   }
-  if (reg.status === MeetupRegistrationStatus.ATTENDED) {
-    throw new AppError("Cannot cancel after check-in");
-  }
-  if (reg.meetup.startsAt.getTime() - Date.now() < 3 * 60 * 60 * 1000) {
-    throw new AppError("Too close to start to cancel", 409);
+  if (
+    reg.status === MeetupRegistrationStatus.ATTENDED ||
+    reg.status === MeetupRegistrationStatus.NO_SHOW
+  ) {
+    throw new AppError("This plan has already happened", 409);
   }
 
-  return prisma.meetupRegistration.update({
+  const captured = reg.payment?.status === PaymentStatus.CAPTURED ? reg.payment : null;
+  let refundAmount: number | null = null;
+  if (reg.status === MeetupRegistrationStatus.CONFIRMED) {
+    const terms = cancelTerms({ startsAt: reg.meetup.startsAt, paid: captured?.amount ?? 0 });
+    if (!terms.allowed) throw new AppError(lockedMessage(), 409);
+    refundAmount = terms.refundAmount;
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.meetupRegistration.update({
+      where: { id: reg.id },
+      data: {
+        status: MeetupRegistrationStatus.CANCELLED,
+        cancelledAt: new Date(),
+        cancelReason: opts.reason ?? "Cancelled by guest",
+      },
+    });
+    if (captured && refundAmount !== null) {
+      await tx.payment.update({ where: { id: captured.id }, data: { refundAmount } });
+    } else if (reg.payment?.status === PaymentStatus.PENDING) {
+      await tx.payment.update({
+        where: { id: reg.payment.id },
+        data: { status: PaymentStatus.FAILED },
+      });
+    }
+  });
+
+  if (captured) await refundOrExplain({ ...captured, refundAmount });
+  return prisma.meetupRegistration.findUniqueOrThrow({
     where: { id: reg.id },
-    data: {
-      status: MeetupRegistrationStatus.CANCELLED,
-      cancelledAt: new Date(),
-      cancelReason: opts.reason ?? "Cancelled by guest",
-    },
     include: { meetup: true, payment: true },
   });
+}
+
+async function refundOrExplain(payment: Parameters<typeof claimAndRefundPayment>[0]) {
+  try {
+    await claimAndRefundPayment(payment);
+  } catch (err) {
+    console.error("[refund] meetup refund failed", payment.id, err);
+    throw new AppError(
+      "Your spot is cancelled, but the refund didn't go through. Cancel again to retry, or contact NYTO.",
+      502,
+    );
+  }
 }
 
 export async function checkInMeetupByCode(input: {
