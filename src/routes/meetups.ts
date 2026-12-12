@@ -1,3 +1,5 @@
+import { publicUserBrief } from "../lib/tableChat";
+import { PAYMENT_REFUNDED_MESSAGE, settleRazorpayPayment } from "../lib/payments/settleRazorpayPayment";
 import { Router } from "express";
 import {
   MeetupKind,
@@ -21,7 +23,6 @@ import {
 import { prisma } from "../lib/prisma";
 import { heldQuote, MAX_PARTY_SEATS } from "../lib/pricing";
 import {
-  assertRazorpayPaymentMatchesOrder,
   createRazorpayOrder,
   isRazorpayConfigured,
   paymentMode,
@@ -394,21 +395,6 @@ meetupsRouter.post(
       }
       const id = String(req.params.id);
       const body = req.body as z.infer<typeof razorpayConfirmSchema>;
-      const reg = await prisma.meetupRegistration.findUnique({
-        where: { id },
-        include: { payment: true, meetup: true },
-      });
-      if (!reg) throw new AppError("Registration not found", 404);
-      if (reg.userId !== req.userId) throw new AppError("Forbidden", 403);
-
-      if (
-        reg.payment?.providerRef &&
-        reg.payment.providerRef !== body.razorpay_order_id &&
-        reg.status === MeetupRegistrationStatus.PENDING_PAYMENT
-      ) {
-        throw new AppError("Order mismatch — create a new payment order", 409);
-      }
-
       const valid = verifyRazorpayPaymentSignature({
         orderId: body.razorpay_order_id,
         paymentId: body.razorpay_payment_id,
@@ -416,36 +402,28 @@ meetupsRouter.post(
       });
       if (!valid) throw new AppError("Invalid payment signature", 400);
 
-      const payable = await assertPayableRegistration(id, req.userId!);
-      const money = heldQuote(payable, payable.meetup.ticketAmount, payable.seats);
-      try {
-        await assertRazorpayPaymentMatchesOrder({
-          orderId: body.razorpay_order_id,
-          paymentId: body.razorpay_payment_id,
-          expectedAmountInr: money.total,
-        });
-      } catch (err) {
-        throw new AppError(
-          err instanceof Error ? err.message : "Razorpay payment mismatch",
-          400,
-        );
+      const settled = await settleRazorpayPayment({
+        target: { kind: "meetup", id },
+        orderId: body.razorpay_order_id,
+        paymentId: body.razorpay_payment_id,
+        userId: req.userId!,
+      });
+      if (settled.outcome === "refunded") {
+        throw new AppError(PAYMENT_REFUNDED_MESSAGE, 409);
       }
 
-      const captured = await captureMeetupPayment({
-        registrationId: id,
-        userId: req.userId!,
-        provider: PaymentProvider.RAZORPAY,
-        providerRef: body.razorpay_payment_id,
-        method: PaymentMethod.UNKNOWN,
+      const registration = await prisma.meetupRegistration.findUniqueOrThrow({
+        where: { id },
+        include: { meetup: true, payment: true },
       });
 
       res.json({
         ok: true,
-        registration: captured.registration,
-        pricing: captured.pricing,
-        checkInCode: captured.checkInCode,
+        registration,
+        pricing: heldQuote(registration, registration.meetup.ticketAmount, registration.seats),
+        checkInCode: registration.checkInCode,
         paymentRef: body.razorpay_payment_id,
-        alreadyCaptured: captured.alreadyCaptured,
+        alreadyCaptured: settled.alreadyCaptured,
         paymentMode: paymentMode(),
       });
     } catch (err) {
@@ -539,13 +517,9 @@ meetupsRouter.get(
         where: { meetupId },
         orderBy: { createdAt: "asc" },
         take: 200,
-        include: {
-          sender: {
-            select: { id: true, firstName: true, fullName: true },
-          },
-        },
+        include: { sender: { select: SENDER_FIELDS } },
       });
-      res.json({ ok: true, messages });
+      res.json({ ok: true, messages: messages.map(withPublicSender) });
     } catch (err) {
       next(err);
     }
@@ -575,10 +549,11 @@ meetupsRouter.post(
 
       if (body.clientMessageId) {
         const existing = await prisma.meetupMessage.findFirst({
-          where: { meetupId, clientMessageId: body.clientMessageId },
+          where: { meetupId, senderId: req.userId!, clientMessageId: body.clientMessageId },
+          include: { sender: { select: SENDER_FIELDS } },
         });
         if (existing) {
-          return res.json({ ok: true, message: existing, deduped: true });
+          return res.json({ ok: true, message: withPublicSender(existing), deduped: true });
         }
       }
 
@@ -589,16 +564,20 @@ meetupsRouter.post(
           body: body.body,
           clientMessageId: body.clientMessageId,
         },
-        include: {
-          sender: {
-            select: { id: true, firstName: true, fullName: true },
-          },
-        },
+        include: { sender: { select: SENDER_FIELDS } },
       });
-      res.status(201).json({ ok: true, message });
+      res.status(201).json({ ok: true, message: withPublicSender(message) });
     } catch (err) {
       next(err);
     }
   },
 );
 
+const SENDER_FIELDS = { id: true, firstName: true, fullName: true } as const;
+
+/** Chat messages carry the sender's public brief only (first name, initial). */
+function withPublicSender<T extends { sender: { id: string; firstName: string | null; fullName: string } }>(
+  message: T,
+) {
+  return { ...message, sender: publicUserBrief(message.sender) };
+}

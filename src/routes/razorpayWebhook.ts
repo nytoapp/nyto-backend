@@ -1,13 +1,9 @@
 import { Router } from "express";
 import crypto from "crypto";
-import {
-  BookingStatus,
-  PaymentMethod,
-  PaymentProvider,
-} from "@prisma/client";
+import { PaymentMethod } from "@prisma/client";
 import { env } from "../config/env";
 import { prisma } from "../lib/prisma";
-import { captureBookingPayment } from "../lib/captureBookingPayment";
+import { settleRazorpayPayment, type PaymentTarget } from "../lib/payments/settleRazorpayPayment";
 import { AppError } from "../middleware/errorHandler";
 
 type RequestWithRawBody = { rawBody?: string };
@@ -89,25 +85,19 @@ razorpayWebhookRouter.post("/", async (req, res, next) => {
     }
 
     const payment = await prisma.payment.findFirst({
-      where: {
-        OR: [{ providerRef: orderId }, { providerRef: paymentId }],
-      },
-      include: { booking: true },
+      where: { providerRef: { in: [orderId, paymentId] } },
+      select: { bookingId: true, meetupRegistrationId: true },
     });
-
-    if (!payment?.booking) {
-      // Unknown order — acknowledge so Razorpay does not retry forever.
+    const target: PaymentTarget | null = payment?.bookingId
+      ? { kind: "booking", id: payment.bookingId }
+      : payment?.meetupRegistrationId
+        ? { kind: "meetup", id: payment.meetupRegistrationId }
+        : null;
+    if (!target) {
+      // Not one of our orders. Acknowledge so Razorpay stops retrying, and
+      // log it: a real payment here needs a human to look at it.
+      console.warn(`Razorpay webhook: no payment row for order ${orderId} / ${paymentId}`);
       res.json({ ok: true, matched: false });
-      return;
-    }
-
-    if (!payment.bookingId || !payment.booking) {
-      res.json({ ok: true, matched: false, reason: "meetup_payment" });
-      return;
-    }
-
-    if (payment.booking.status === BookingStatus.CONFIRMED) {
-      res.json({ ok: true, alreadyCaptured: true });
       return;
     }
 
@@ -119,20 +109,8 @@ razorpayWebhookRouter.post("/", async (req, res, next) => {
           ? PaymentMethod.CARD
           : PaymentMethod.UNKNOWN;
 
-    const captured = await captureBookingPayment({
-      bookingId: payment.bookingId,
-      userId: payment.booking.userId,
-      provider: PaymentProvider.RAZORPAY,
-      providerRef: paymentId,
-      method,
-    });
-
-    res.json({
-      ok: true,
-      matched: true,
-      bookingId: payment.bookingId,
-      alreadyCaptured: captured.alreadyCaptured,
-    });
+    const settled = await settleRazorpayPayment({ target, orderId, paymentId, method });
+    res.json({ ok: true, matched: true, target: target.kind, ...settled });
   } catch (err) {
     next(err);
   }

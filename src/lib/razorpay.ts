@@ -64,7 +64,7 @@ export async function createRazorpayOrder(opts: {
     // give the guest a message they can act on.
     console.error("Razorpay order failed", err);
     throw new AppError(
-      "Payments aren’t available right now. Your seat is still held — please try again in a few minutes.",
+      "Payments aren’t available right now. Your spot is still held, so try again in a few minutes.",
       502,
     );
   }
@@ -157,11 +157,31 @@ export async function assertRazorpayPaymentMatchesOrder(opts: {
       `Razorpay amount mismatch (got ${payment.amountPaise}, expected ${expectedPaise})`,
     );
   }
-  const okStatus = ["captured", "authorized"].includes(
-    payment.status.toLowerCase(),
-  );
-  if (!okStatus) {
+  const status = payment.status.toLowerCase();
+  if (status === "authorized") {
+    // Auto-capture is off or still pending: an authorization alone is not
+    // money in the bank and lapses after a few days. Capture it now.
+    return captureRazorpayPayment(payment);
+  }
+  if (status !== "captured") {
     throw new Error(`Razorpay payment status is ${payment.status}`);
   }
   return payment;
+}
+
+/** Capture an authorized payment for its full amount. */
+async function captureRazorpayPayment(
+  payment: RazorpayPaymentSnapshot,
+): Promise<RazorpayPaymentSnapshot> {
+  const rz = getRazorpay();
+  try {
+    await rz.payments.capture(payment.id, payment.amountPaise, payment.currency);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : JSON.stringify(err);
+    // A parallel confirm or the webhook may have captured it first.
+    if (!/already been captured/i.test(message)) {
+      throw new Error(`Razorpay capture failed: ${message}`);
+    }
+  }
+  return { ...payment, status: "captured" };
 }

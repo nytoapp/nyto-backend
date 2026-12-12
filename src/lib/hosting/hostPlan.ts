@@ -83,6 +83,15 @@ export async function publishHostedPlan(opts: {
   if (!host) throw new AppError("User not found", 404);
 
   return prisma.$transaction(async (tx) => {
+    // One publish at a time per host, then recount inside the lock, so two
+    // quick taps can't both slip under the live-plan limit.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"host-publish:" + opts.userId}))`;
+    const liveNow = await tx.meetup.count({
+      where: { hostUserId: opts.userId, status: MeetupStatus.PUBLISHED, startsAt: { gt: now } },
+    });
+    const late = checkHostPlan(input, profile.tier, liveNow, now);
+    if (late.length) throw new AppError(late[0].message, 422);
+
     const group = profile.club ?? (await ensureMembersGroup(tx, city));
     return tx.meetup.create({
       data: {
@@ -110,31 +119,45 @@ export async function publishHostedPlan(opts: {
   });
 }
 
-/** Cancel a plan you host before it starts. Guests' holds are released. */
+/**
+ * Cancel a plan you host before it starts. Every guest's spot is cancelled so
+ * their pass shows it. A paid plan with paying guests needs refunds, which
+ * NYTO support handles, so the host can't cancel it alone. A guest still in
+ * checkout loses their hold; if their payment lands afterwards it is refunded
+ * automatically (see settleRazorpayPayment).
+ */
 export async function cancelHostedPlan(opts: { userId: string; meetupId: string }) {
-  const meetup = await prisma.meetup.findUnique({
-    where: { id: opts.meetupId },
-    select: { hostUserId: true, status: true, startsAt: true, ticketAmount: true },
-  });
-  if (!meetup || meetup.hostUserId !== opts.userId) throw new AppError("Plan not found", 404);
-  if (meetup.status !== MeetupStatus.PUBLISHED) throw new AppError("This plan is not live", 409);
-  if (meetup.startsAt.getTime() <= Date.now()) throw new AppError("This plan has already started", 409);
-  // Paid plans with guests need refunds handled by NYTO support.
-  const paidGuests = await prisma.meetupRegistration.count({
-    where: { meetupId: opts.meetupId, status: MeetupRegistrationStatus.CONFIRMED },
-  });
-  if (meetup.ticketAmount > 0 && paidGuests > 0) {
-    throw new AppError("Guests have paid for this plan. Message NYTO to cancel it.", 409);
-  }
-  const now = new Date();
-  await prisma.$transaction([
-    prisma.meetup.update({ where: { id: opts.meetupId }, data: { status: MeetupStatus.CANCELLED } }),
-    // Free plan: no money to return, but every guest's pass must show it.
-    prisma.meetupRegistration.updateMany({
-      where: { meetupId: opts.meetupId, status: { in: [MeetupRegistrationStatus.CONFIRMED, MeetupRegistrationStatus.PENDING_PAYMENT] } },
+  await prisma.$transaction(async (tx) => {
+    // Same row lock as joining and paying, so nobody can complete a payment
+    // between our checks and the cancellation.
+    await tx.$queryRaw`SELECT id FROM meetups WHERE id = ${opts.meetupId} FOR UPDATE`;
+    const meetup = await tx.meetup.findUnique({
+      where: { id: opts.meetupId },
+      select: { hostUserId: true, status: true, startsAt: true, ticketAmount: true },
+    });
+    if (!meetup || meetup.hostUserId !== opts.userId) throw new AppError("Plan not found", 404);
+    if (meetup.status !== MeetupStatus.PUBLISHED) throw new AppError("This plan is not live", 409);
+    if (meetup.startsAt.getTime() <= Date.now()) throw new AppError("This plan has already started", 409);
+
+    if (meetup.ticketAmount > 0) {
+      const paidGuests = await tx.meetupRegistration.count({
+        where: { meetupId: opts.meetupId, status: MeetupRegistrationStatus.CONFIRMED },
+      });
+      if (paidGuests > 0) {
+        throw new AppError("Guests have paid for this plan. Message NYTO to cancel it.", 409);
+      }
+    }
+
+    const now = new Date();
+    await tx.meetup.update({ where: { id: opts.meetupId }, data: { status: MeetupStatus.CANCELLED } });
+    await tx.meetupRegistration.updateMany({
+      where: {
+        meetupId: opts.meetupId,
+        status: { in: [MeetupRegistrationStatus.CONFIRMED, MeetupRegistrationStatus.PENDING_PAYMENT] },
+      },
       data: { status: MeetupRegistrationStatus.CANCELLED, cancelledAt: now, cancelReason: "Host cancelled the plan" },
-    }),
-  ]);
+    });
+  });
 }
 
 export { TIER_LIMITS };

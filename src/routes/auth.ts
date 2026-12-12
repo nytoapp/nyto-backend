@@ -1,3 +1,5 @@
+import { tidyName } from "../lib/profile/tidyName";
+import { deleteAccount } from "../lib/account/deleteAccount";
 import { Router, type Request, type Response } from "express";
 import { OtpChannel } from "@prisma/client";
 import { z } from "zod";
@@ -28,6 +30,7 @@ import {
 } from "../lib/tokens";
 import { requireAuth, type AuthedRequest } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
+import { PROFILE_INTENTS } from "../lib/profileIntents";
 import {
   authProviderLimiter,
   otpRequestLimiter,
@@ -74,7 +77,7 @@ const refreshSchema = z.object({
 });
 
 const profileSchema = z.object({
-  firstName: z.string().trim().min(1).max(40).optional(),
+  firstName: z.string().trim().min(1).max(40).transform(tidyName).optional(),
   phone: phoneSchema.optional(),
   gender: z.enum(["man", "woman", "nonbinary", "skip"]).optional(),
   dateOfBirth: z.string().min(1).optional(),
@@ -83,6 +86,11 @@ const profileSchema = z.object({
   tableOneLiner: z.string().trim().min(2).max(80).optional(),
   datingIntent: z.enum(["women", "men", "open"]).optional(),
   interests: z.array(z.string().trim().min(1)).max(20).optional(),
+  intents: z
+    .array(z.enum(PROFILE_INTENTS))
+    .max(PROFILE_INTENTS.length)
+    .transform((list) => [...new Set(list)])
+    .optional(),
 });
 
 // ── Helpers ───────────────────────────────────────────────────────────────
@@ -366,6 +374,7 @@ authRouter.patch(
         tableOneLiner?: string;
         datingIntent?: string;
         interests?: string[];
+        intents?: string[];
       } = {};
 
       if (body.firstName) {
@@ -378,6 +387,7 @@ authRouter.patch(
       if (body.tableOneLiner) data.tableOneLiner = body.tableOneLiner;
       if (body.datingIntent) data.datingIntent = body.datingIntent;
       if (body.interests) data.interests = body.interests;
+      if (body.intents) data.intents = body.intents;
       if (body.dateOfBirth) {
         const dob = parseDob(body.dateOfBirth);
         if (ageFromDob(dob) < 18) throw new AppError("You must be 18 or older");
@@ -417,25 +427,7 @@ authRouter.delete("/me", requireAuth, async (req: AuthedRequest, res, next) => {
     const userId = req.userId;
     if (!userId) throw new AppError("Unauthorized", 401);
 
-    await prisma.$transaction(async (tx) => {
-      await tx.connectionSignal.deleteMany({
-        where: { OR: [{ fromUserId: userId }, { toUserId: userId }] },
-      });
-      await tx.chatMessage.deleteMany({ where: { senderId: userId } });
-      await tx.directMessage.deleteMany({ where: { senderId: userId } });
-      await tx.directThread.deleteMany({
-        where: { OR: [{ userLowId: userId }, { userHighId: userId }] },
-      });
-      await tx.userBlock.deleteMany({
-        where: { OR: [{ blockerId: userId }, { blockedId: userId }] },
-      });
-      await tx.tableMember.deleteMany({ where: { userId } });
-      await tx.bookingGroupMember.deleteMany({ where: { userId } });
-      await tx.booking.deleteMany({ where: { userId } });
-      await tx.venueStaff.deleteMany({ where: { userId } });
-      await tx.authSession.deleteMany({ where: { userId } });
-      await tx.user.delete({ where: { id: userId } });
-    });
+    await deleteAccount(userId);
 
     res.json({ ok: true, deleted: true });
   } catch (err) {
