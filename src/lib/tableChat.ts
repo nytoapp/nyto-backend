@@ -9,6 +9,8 @@ export type TableChatLifecycle =
 export type TableChatWindow = {
   state: TableChatLifecycle;
   canSend: boolean;
+  /** The plan was called off: the chat is closed for that reason, not because it ended. */
+  cancelled: boolean;
   eventEndsAt: string;
   chatClosesAt: string;
   gracePeriodHours: number;
@@ -47,6 +49,7 @@ export function computeChatWindow(
   return {
     state,
     canSend: state !== "DISABLED",
+    cancelled: input.cancelled,
     eventEndsAt: eventEndsAt.toISOString(),
     chatClosesAt: chatClosesAt.toISOString(),
     gracePeriodHours,
@@ -69,9 +72,11 @@ export function publicUserBrief(user: {
   firstName: string | null;
   fullName: string;
 }) {
+  // Members only ever see each other's first name. Without one saved, use
+  // the first word of the full name, never the surname.
   const name =
-    (user.firstName && user.firstName.trim()) ||
-    (user.fullName && user.fullName.trim()) ||
+    user.firstName?.trim() ||
+    user.fullName?.trim().split(/\s+/)[0] ||
     "Guest";
   return {
     id: user.id,

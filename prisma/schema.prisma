@@ -218,10 +218,15 @@ model User {
   /// Singles only: women | men | open
   datingIntent       String?
   interests          String[]           @default([])
+  /// Onboarding "What brings you to NYTO?" — see src/lib/profileIntents.ts
+  intents            String[]           @default([])
   isAgeVerified      Boolean            @default(false)
   verificationStatus VerificationStatus @default(PENDING)
   attendanceCount    Int                @default(0)
   currentStreak      Int                @default(0)
+  /// Set when the member deletes their account. Personal data is wiped and
+  /// sign-in identities released; bookings and payments are kept.
+  deletedAt          DateTime?
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
@@ -571,11 +576,14 @@ model Payment {
   createdAt            DateTime        @default(now())
   updatedAt            DateTime        @updatedAt
 
-  booking            Booking?            @relation(fields: [bookingId], references: [id], onDelete: Cascade)
-  meetupRegistration MeetupRegistration? @relation(fields: [meetupRegistrationId], references: [id], onDelete: Cascade)
+  // Money records are never deleted with what they paid for.
+  booking            Booking?            @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  meetupRegistration MeetupRegistration? @relation(fields: [meetupRegistrationId], references: [id], onDelete: Restrict)
 
   @@index([status, createdAt])
   @@index([providerRef])
+  // Also enforced in SQL (migration 20261215090000): a Razorpay payment id can
+  // be CAPTURED on at most one row, so one payment never pays for two seats.
   @@map("payments")
 }
 
@@ -819,7 +827,7 @@ model Meetup {
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
-  group         MeetupGroup          @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group         MeetupGroup          @relation(fields: [groupId], references: [id], onDelete: Restrict)
   venue         Venue?               @relation(fields: [venueId], references: [id], onDelete: SetNull)
   host          User?                @relation("MeetupHost", fields: [hostUserId], references: [id], onDelete: SetNull)
   registrations MeetupRegistration[]
@@ -830,6 +838,7 @@ model Meetup {
   @@index([venueId, startsAt])
   @@index([kind, status])
   @@index([status, bookingOpensAt])
+  @@index([hostUserId, status, startsAt])
   @@map("meetups")
 }
 
@@ -856,8 +865,8 @@ model MeetupRegistration {
   createdAt      DateTime                 @default(now())
   updatedAt      DateTime                 @updatedAt
 
-  meetup  Meetup   @relation(fields: [meetupId], references: [id], onDelete: Cascade)
-  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  meetup  Meetup   @relation(fields: [meetupId], references: [id], onDelete: Restrict)
+  user    User     @relation(fields: [userId], references: [id], onDelete: Restrict)
   payment Payment?
 
   @@unique([meetupId, userId])

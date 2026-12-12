@@ -78,16 +78,26 @@ const HOSTS_WITH_PAGE = new Set<PlanHostType>([PlanHostType.COMMUNITY, PlanHostT
 
 const CONFIRMED = new Set(["CONFIRMED", "ATTENDED"]);
 
-export function categoryFrom(raw: string | null | undefined): PlanCategory {
+function matchCategory(raw: string | null | undefined): PlanCategory | null {
   const s = (raw ?? "").toLowerCase();
+  if (!s) return null;
   const direct = PLAN_CATEGORIES.find((c) => c === s);
   if (direct) return direct;
-  if (/sport|fit|run|match|turf|padel|badminton/.test(s)) return "sports";
-  if (/movie|film|cinema|screening/.test(s)) return "movies";
-  if (/game|board|trivia/.test(s)) return "games";
-  if (/music|gig|vinyl|live/.test(s)) return "music";
-  if (/work|tech|founder|startup/.test(s)) return "work";
-  return "dining";
+  if (/sport|fitness|\brun(s|ning)?\b|\bmatch|turf|padel|badminton|cricket|football|\bwalks?\b|hike|hiking|trek|cycl|yoga|outdoor/.test(s)) return "sports";
+  if (/movie|\bfilms?\b|cinema|screening/.test(s)) return "movies";
+  if (/\bgames?\b|board ?game|trivia|quiz/.test(s)) return "games";
+  if (/music|\bgigs?\b|vinyl|\blive\b|jam|karaoke/.test(s)) return "music";
+  if (/\bwork|tech\b|founder|startup|cowork/.test(s)) return "work";
+  if (/dine|dining|dinner|supper|brunch|lunch|food|cafe|coffee|chai/.test(s)) return "dining";
+  return null;
+}
+
+/**
+ * Meetup categories are free text ("City", "Food walk"…). Read the category
+ * first, then the title as a hint, and only then fall back to dining.
+ */
+export function categoryFrom(raw: string | null | undefined, title?: string | null): PlanCategory {
+  return matchCategory(raw) ?? matchCategory(title) ?? "dining";
 }
 
 export function tableToPlan(t: TableRow, now = new Date()): PlanRecord {
@@ -135,7 +145,7 @@ export function meetupToPlan(m: MeetupRow): PlanRecord {
   return {
     id: m.id,
     source: "meetup",
-    category: categoryFrom(m.category),
+    category: categoryFrom(m.category, m.title),
     hostType: m.hostType,
     audience: m.audience,
     title: m.title,

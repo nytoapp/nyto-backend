@@ -124,39 +124,43 @@ export async function cancelBookingAsUser(
   // An unpaid hold can always be released; a confirmed seat follows the
   // cancellation policy, and the refund owed is fixed now.
   const wasCaptured = booking.payment?.status === PaymentStatus.CAPTURED;
-  let paymentSlice = booking.payment;
+  let refundAmount: number | null = null;
   if (booking.status === BookingStatus.CONFIRMED) {
     const terms = cancelTerms({
       startsAt: booking.table.startsAt,
       paid: wasCaptured ? (booking.payment?.amount ?? 0) : 0,
     });
     if (!terms.allowed) throw new AppError(lockedMessage(), 409);
-    if (wasCaptured && booking.payment) {
-      paymentSlice = await prisma.payment.update({
-        where: { id: booking.payment.id },
-        data: { refundAmount: terms.refundAmount },
-      });
-    }
+    refundAmount = terms.refundAmount;
   }
 
   // Cancel in DB first so a failed refund cannot leave an "active" paid seat.
   const updated = await prisma.$transaction(async (tx) => {
-    const next = await tx.booking.update({
-      where: { id: bookingId },
+    // Only cancel the booking we looked at. If a payment confirmed it in the
+    // meantime (pending hold → paid), stop: the guest must see the paid seat
+    // and cancel it under the refund policy, never lose it silently.
+    const cancelled = await tx.booking.updateMany({
+      where: { id: bookingId, status: booking.status },
       data: {
         status: BookingStatus.CANCELLED,
         cancelledAt: new Date(),
         cancelReason: "USER",
       },
-      include: {
-        table: { include: { venue: true } },
-        payment: true,
-      },
     });
+    if (cancelled.count === 0) {
+      throw new AppError("This booking just changed. Please refresh and try again.", 409);
+    }
 
-    if (booking.payment?.status === PaymentStatus.PENDING) {
+    if (wasCaptured && booking.payment && refundAmount !== null) {
       await tx.payment.update({
         where: { id: booking.payment.id },
+        data: { refundAmount },
+      });
+    } else if (booking.payment) {
+      // Only a still-pending payment is marked failed; a capture that won
+      // the race keeps its record.
+      await tx.payment.updateMany({
+        where: { id: booking.payment.id, status: PaymentStatus.PENDING },
         data: { status: PaymentStatus.FAILED },
       });
     }
@@ -165,13 +169,19 @@ export async function cancelBookingAsUser(
       where: { tableId: booking.tableId, userId: booking.userId },
     });
 
-    return next;
+    return tx.booking.findUniqueOrThrow({
+      where: { id: bookingId },
+      include: {
+        table: { include: { venue: true } },
+        payment: true,
+      },
+    });
   });
 
   // The seat is already released. A failed refund must not skip the table
   // refresh or the venue event; it is surfaced after them and can be retried.
   const refundError =
-    wasCaptured && paymentSlice ? await tryRefund(paymentSlice) : null;
+    wasCaptured && updated.payment ? await tryRefund(updated.payment) : null;
 
   await refreshTableOpenStatus(booking.tableId);
   emitBookingCancelled({

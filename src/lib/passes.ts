@@ -173,7 +173,7 @@ export async function listPasses(me: string, now = new Date()) {
         source: "meetup",
         planId: m.id,
         title: m.title,
-        category: categoryFrom(m.category),
+        category: categoryFrom(m.category, m.title),
         coverImageUrl: m.coverImageUrl ?? m.venue?.coverImageUrl ?? null,
         place: m.venue ? [m.venue.area, m.venue.name].filter(Boolean).join(" · ") : m.publicLocation,
         startsAt: m.startsAt.toISOString(),
@@ -206,7 +206,7 @@ export async function listPasses(me: string, now = new Date()) {
   const hostedPlans: HostedPlan[] = hosted.map((m) => ({
     planId: m.id,
     title: m.title,
-    category: categoryFrom(m.category),
+    category: categoryFrom(m.category, m.title),
     coverImageUrl: m.coverImageUrl,
     startsAt: m.startsAt.toISOString(),
     status: m.status,

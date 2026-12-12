@@ -166,6 +166,9 @@ export async function captureBookingPayment(opts: {
         provider: opts.provider,
         providerRef: opts.providerRef,
         capturedAt: new Date(),
+        // A reused row may carry an earlier cancellation's refund terms.
+        refundAmount: null,
+        refundedAt: null,
       },
     });
 
@@ -201,7 +204,9 @@ export async function captureBookingPayment(opts: {
       _sum: { seatsBooked: true, lockedSeats: true },
     });
 
-    const confirmedTaken = confirmedSeats._sum.seatsBooked ?? 0;
+    // Seats a squad locked privately are taken too.
+    const confirmedTaken =
+      (confirmedSeats._sum.seatsBooked ?? 0) + (confirmedSeats._sum.lockedSeats ?? 0);
     if (confirmedTaken >= fresh.table.capacity) {
       await tx.supperTable.update({
         where: { id: booking.tableId },

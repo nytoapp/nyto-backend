@@ -8,6 +8,8 @@ import {
   type Prisma,
 } from "@prisma/client";
 import { prisma } from "./prisma";
+// One hold window for every kind of plan, so checkout reads the same everywhere.
+import { PENDING_PAYMENT_TTL_MS } from "./bookingSeats";
 import { generateCheckInCode } from "./checkInCode";
 import { heldQuote, MAX_PARTY_SEATS, moneyFor, quote, snapshotColumns } from "./pricing";
 import { AppError } from "../middleware/errorHandler";
@@ -22,7 +24,6 @@ const HOLDING: MeetupRegistrationStatus[] = [
   MeetupRegistrationStatus.ATTENDED,
 ];
 
-const PENDING_PAYMENT_TTL_MS = 15 * 60 * 1000;
 
 export function meetupMoney(ticketAmount: number, seats = 1) {
   if (ticketAmount <= 0) {
@@ -298,11 +299,9 @@ export async function captureMeetupPayment(opts: {
   if (reg.userId !== opts.userId) throw new AppError("Forbidden", 403);
 
   if (reg.status === MeetupRegistrationStatus.CONFIRMED) {
-    if (
-      reg.payment?.providerRef === opts.providerRef ||
-      (reg.payment?.status === PaymentStatus.CAPTURED &&
-        reg.payment.providerRef)
-    ) {
+    // Idempotent only for the payment that confirmed it; a second, different
+    // payment for the same spot is a duplicate and is refunded by the caller.
+    if (reg.payment?.providerRef === opts.providerRef) {
       return {
         registration: reg,
         pricing: heldQuote(reg, reg.meetup.ticketAmount, reg.seats),
@@ -320,6 +319,23 @@ export async function captureMeetupPayment(opts: {
   const money = heldQuote(reg, reg.meetup.ticketAmount, reg.seats);
 
   const updated = await prisma.$transaction(async (tx) => {
+    // Same lock as registerForMeetup and host cancel: capture, a new hold and
+    // the host cancelling the plan can't interleave on this meetup.
+    await tx.$queryRaw`SELECT id FROM meetups WHERE id = ${reg.meetupId} FOR UPDATE`;
+    const fresh = await tx.meetupRegistration.findUnique({
+      where: { id: reg.id },
+      include: { meetup: true },
+    });
+    if (!fresh) throw new AppError("Registration not found", 404);
+    if (fresh.status !== MeetupRegistrationStatus.PENDING_PAYMENT) {
+      throw new AppError("Registration is no longer awaiting payment", 409);
+    }
+    if (fresh.meetup.status !== MeetupStatus.PUBLISHED) {
+      throw new AppError("This plan was cancelled", 409);
+    }
+    if (fresh.meetup.startsAt.getTime() <= Date.now()) {
+      throw new AppError("This plan has already started", 409);
+    }
     const holding = await tx.meetupRegistration.findMany({
       where: {
         meetupId: reg.meetupId,
@@ -328,7 +344,7 @@ export async function captureMeetupPayment(opts: {
       },
       select: { status: true, seats: true },
     });
-    if (seatsHoldingMeetup(holding) + reg.seats > reg.meetup.capacity) {
+    if (seatsHoldingMeetup(holding) + fresh.seats > fresh.meetup.capacity) {
       throw new AppError("Meetup is full", 409);
     }
 
@@ -365,6 +381,8 @@ export async function captureMeetupPayment(opts: {
         provider: opts.provider,
         providerRef: opts.providerRef,
         capturedAt: new Date(),
+        // A reused row may carry an earlier cancellation's refund terms.
+        refundAmount: null,
         refundedAt: null,
       },
     });
@@ -432,19 +450,24 @@ export async function cancelMeetupRegistrationAsUser(opts: {
   }
 
   await prisma.$transaction(async (tx) => {
-    await tx.meetupRegistration.update({
-      where: { id: reg.id },
+    // Only cancel the spot we looked at; if a payment confirmed it meanwhile,
+    // stop rather than drop a paid spot without its refund.
+    const cancelled = await tx.meetupRegistration.updateMany({
+      where: { id: reg.id, status: reg.status },
       data: {
         status: MeetupRegistrationStatus.CANCELLED,
         cancelledAt: new Date(),
         cancelReason: opts.reason ?? "Cancelled by guest",
       },
     });
+    if (cancelled.count === 0) {
+      throw new AppError("This booking just changed. Please refresh and try again.", 409);
+    }
     if (captured && refundAmount !== null) {
       await tx.payment.update({ where: { id: captured.id }, data: { refundAmount } });
-    } else if (reg.payment?.status === PaymentStatus.PENDING) {
-      await tx.payment.update({
-        where: { id: reg.payment.id },
+    } else if (reg.payment) {
+      await tx.payment.updateMany({
+        where: { id: reg.payment.id, status: PaymentStatus.PENDING },
         data: { status: PaymentStatus.FAILED },
       });
     }

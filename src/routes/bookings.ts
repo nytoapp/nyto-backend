@@ -1,3 +1,4 @@
+import { PAYMENT_REFUNDED_MESSAGE, settleRazorpayPayment } from "../lib/payments/settleRazorpayPayment";
 import { Router } from "express";
 import {
   BookingStatus,
@@ -27,7 +28,6 @@ import {
 import { getBookingReveal } from "../lib/tableReveal";
 import { lockSupperTableForInventory } from "../lib/tableInventoryLock";
 import {
-  assertRazorpayPaymentMatchesOrder,
   createRazorpayOrder,
   isRazorpayConfigured,
   paymentMode,
@@ -383,21 +383,6 @@ bookingsRouter.post(
       const id = String(req.params.id);
       const body = req.body as z.infer<typeof razorpayConfirmSchema>;
 
-      const booking = await prisma.booking.findUnique({
-        where: { id },
-        include: { payment: true },
-      });
-      if (!booking) throw new AppError("Booking not found", 404);
-      if (booking.userId !== req.userId) throw new AppError("Forbidden", 403);
-
-      if (
-        booking.payment?.providerRef &&
-        booking.payment.providerRef !== body.razorpay_order_id &&
-        booking.status === BookingStatus.PENDING_PAYMENT
-      ) {
-        throw new AppError("Order mismatch — create a new payment order", 409);
-      }
-
       const valid = verifyRazorpayPaymentSignature({
         orderId: body.razorpay_order_id,
         paymentId: body.razorpay_payment_id,
@@ -405,36 +390,27 @@ bookingsRouter.post(
       });
       if (!valid) throw new AppError("Invalid payment signature", 400);
 
-      const payable = await assertPayableBooking(id, req.userId!);
-      const money = heldQuote(payable, payable.table.seatPrice, payable.seatsBooked);
-      try {
-        await assertRazorpayPaymentMatchesOrder({
-          orderId: body.razorpay_order_id,
-          paymentId: body.razorpay_payment_id,
-          expectedAmountInr: money.total,
-        });
-      } catch (err) {
-        throw new AppError(
-          err instanceof Error ? err.message : "Razorpay payment mismatch",
-          400,
-        );
+      const settled = await settleRazorpayPayment({
+        target: { kind: "booking", id },
+        orderId: body.razorpay_order_id,
+        paymentId: body.razorpay_payment_id,
+        userId: req.userId!,
+      });
+      if (settled.outcome === "refunded") {
+        throw new AppError(PAYMENT_REFUNDED_MESSAGE, 409);
       }
 
-      const captured = await captureBookingPayment({
-        bookingId: id,
-        userId: req.userId!,
-        provider: PaymentProvider.RAZORPAY,
-        providerRef: body.razorpay_payment_id,
-        method: PaymentMethod.UNKNOWN,
+      const booking = await prisma.booking.findUniqueOrThrow({
+        where: { id },
+        include: { table: { include: { venue: true, menu: true } }, payment: true },
       });
-
       res.json({
         ok: true,
-        booking: captured.booking,
-        pricing: captured.pricing,
-        checkInCode: captured.checkInCode,
+        booking,
+        pricing: heldQuote(booking, booking.table.seatPrice, booking.seatsBooked),
+        checkInCode: booking.checkInCode,
         paymentRef: body.razorpay_payment_id,
-        alreadyCaptured: captured.alreadyCaptured,
+        alreadyCaptured: settled.alreadyCaptured,
       });
     } catch (err) {
       next(err);
