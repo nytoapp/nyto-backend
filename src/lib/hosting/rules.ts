@@ -110,15 +110,29 @@ export function checkHostPlan(
   return out;
 }
 
-/** Photo bundled in the app, used when a host adds no poster. */
-export const DEFAULT_COVER: Readonly<Record<PlanCategory, string>> = {
-  dining: "asset://explore/dining_supper.jpg",
-  sports: "asset://explore/sports_badminton.jpg",
-  movies: "asset://explore/movies_cinema.jpg",
-  games: "asset://explore/board_games.jpg",
-  music: "asset://explore/music_live.jpg",
-  work: "asset://explore/work_cafe.jpg",
-};
+/**
+ * Photos bundled in the app for plans without a poster, a few per category.
+ * The first is the category default; hosts rotate through the rest so their
+ * plans don't all look the same on Explore.
+ */
+export const DEFAULT_COVERS: Readonly<Record<PlanCategory, readonly string[]>> = {
+  dining: ["dining_supper", "dining_platter", "dining_cocktails"],
+  sports: ["sports_badminton", "sports_stadium"],
+  movies: ["movies_cinema", "movies_indie"],
+  games: ["board_games"],
+  music: ["music_live"],
+  work: ["work_cafe"],
+} as const satisfies Record<PlanCategory, readonly string[]>;
+
+/**
+ * The bundled cover for a host's next plan in `category`, given how many
+ * plans they have already posted in it (`seed`).
+ */
+export function defaultCover(category: PlanCategory, seed = 0): string {
+  const pool = DEFAULT_COVERS[category];
+  const key = pool[Math.abs(Math.trunc(seed)) % pool.length];
+  return `asset://explore/${key}.jpg`;
+}
 
 /** The smallest crowd that makes the plan happen: half the spots, at least 2. */
 export function minGuestsFor(spots: number): number {

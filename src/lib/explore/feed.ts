@@ -3,6 +3,7 @@ import type {
   ExploreFilters,
   PartyOptionsDto,
   PlanCardDto,
+  PlanCategory,
   PlanRecord,
   PlanSection,
 } from "./types";
@@ -14,6 +15,51 @@ import { GROUP_OFFERS, MAX_PARTY_SEATS, PRIVATE_HOLD_FEE_INR } from "../pricing"
  */
 
 const DEFAULT_TIME_ZONE = "Asia/Kolkata";
+
+/** Words a guest might search for that name a category rather than a plan. */
+const CATEGORY_WORDS: Readonly<Record<PlanCategory, string>> = {
+  dining: "dining dinner supper lunch brunch food table",
+  sports: "sports game match play fitness outdoors",
+  movies: "movies movie cinema film screening show",
+  games: "games board games gaming quiz",
+  music: "music live gig concert",
+  work: "work networking founders builders talk",
+};
+
+/** Lower-cased, accent-free text, so "Café" matches "cafe". */
+function fold(text: string): string {
+  return text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
+/** Search words in [q]: at most 8, each 2+ characters, so stray letters don't narrow results. */
+export function searchTerms(q: string | undefined): string[] {
+  if (!q) return [];
+  return [...new Set(fold(q).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 2))].slice(0, 8);
+}
+
+/** Every search word appears somewhere in the plan's public details. */
+export function matchesSearch(plan: PlanRecord, terms: readonly string[]): boolean {
+  if (terms.length === 0) return true;
+  const haystack = fold(
+    [
+      plan.title,
+      plan.subtitle,
+      plan.venueName,
+      plan.area,
+      plan.community?.name,
+      plan.hostName,
+      CATEGORY_WORDS[plan.category],
+    ]
+      .filter(Boolean)
+      .join(" "),
+  );
+  return terms.every((t) => haystack.includes(t));
+}
+
+/** True when any filter or search is in force: the guest is looking for something specific. */
+export function isNarrowed(f: ExploreFilters): boolean {
+  return Boolean(f.category || f.area || f.day || f.price || f.audience || f.hostType || searchTerms(f.q).length);
+}
 
 /** Calendar date (YYYY-MM-DD) of [d] in [timeZone]. */
 export function localDate(d: Date, timeZone = DEFAULT_TIME_ZONE): string {
@@ -61,6 +107,7 @@ export function matchesFilters(
   if (f.area && plan.area !== f.area) return false;
   if (f.audience && plan.audience !== f.audience) return false;
   if (f.hostType && plan.hostType !== f.hostType) return false;
+  if (!matchesSearch(plan, searchTerms(f.q))) return false;
 
   if (f.price) {
     const p = plan.price;
@@ -140,10 +187,36 @@ export function partyOptions(plan: PlanRecord): PartyOptionsDto {
 const byStart = (a: PlanRecord, b: PlanRecord) =>
   a.startsAt.getTime() - b.startsAt.getTime();
 
+/**
+ * Flags the viewer's own plans in a built feed. Only meetups have member
+ * hosts; ids are matched within that source so a table can never collide.
+ */
+export function markHostedByViewer(feed: ExploreFeedDto, hostedMeetupIds: ReadonlySet<string>): ExploreFeedDto {
+  if (hostedMeetupIds.size === 0) return feed;
+  const mark = (cards: PlanCardDto[]) =>
+    cards.map((c) => (c.source === "meetup" && hostedMeetupIds.has(c.id) ? { ...c, hostedByMe: true } : c));
+  const one = (c: PlanCardDto | null) => (c ? mark([c])[0]! : null);
+  return {
+    ...feed,
+    instant: mark(feed.instant),
+    open: mark(feed.open),
+    comingSoon: mark(feed.comingSoon),
+    // Recommendations are for discovering others' plans, never your own.
+    featured: (() => { const c = one(feed.featured); return c?.hostedByMe ? null : c; })(),
+    forYou: mark(feed.forYou).filter((c) => !c.hostedByMe),
+  };
+}
+
 export function buildExploreFeed(
   plans: PlanRecord[],
   filters: ExploreFilters,
-  opts: { city: string; now?: Date; timeZone?: string },
+  opts: {
+    city: string;
+    now?: Date;
+    timeZone?: string;
+    /** Categories the viewer's interests point to, strongest first (see interests.ts). */
+    interests?: readonly PlanCategory[];
+  },
 ): ExploreFeedDto {
   const now = opts.now ?? new Date();
   const tz = opts.timeZone ?? DEFAULT_TIME_ZONE;
@@ -166,11 +239,64 @@ export function buildExploreFeed(
   sections.instant.sort(byStart);
   sections.open.sort(byStart);
 
+  // The curated extras only help while browsing; once someone filters or
+  // searches, they get exactly what they asked for.
+  const browsing = !isNarrowed(filters);
+  const featured = browsing ? pickFeatured([...sections.instant, ...sections.open], now) : null;
+  const without = (list: PlanRecord[]) => (featured ? list.filter((p) => p !== featured) : list);
+  const forYou = browsing ? pickForYou([...sections.instant, ...sections.open], opts.interests ?? [], featured) : [];
+
   return {
     city: opts.city,
     generatedAt: now.toISOString(),
-    instant: sections.instant.map(toCardDto),
-    open: sections.open.map(toCardDto),
+    instant: without(sections.instant).map(toCardDto),
+    open: without(sections.open).map(toCardDto),
     comingSoon: sections.comingSoon.map(toCardDto),
+    featured: featured ? toCardDto(featured) : null,
+    forYou: forYou.map(toCardDto),
   };
+}
+
+/** Most plans "For Your Vibe" lists. */
+export const FOR_YOU_LIMIT = 6;
+
+/**
+ * The plan worth spotlighting: hosted by NYTO, a club or a venue (not a
+ * member's one-off), with a photo, at least one spot left, and the most
+ * momentum: fuller plans and sooner ones score higher. Null when nothing
+ * qualifies, so the app simply shows no spotlight.
+ */
+export function pickFeatured(bookable: readonly PlanRecord[], now: Date): PlanRecord | null {
+  let best: PlanRecord | null = null;
+  let bestScore = -Infinity;
+  for (const p of bookable) {
+    if (p.hostType === "MEMBER" || !p.coverImageUrl || p.taken >= p.capacity) continue;
+    const fill = p.capacity > 0 ? p.taken / p.capacity : 0;
+    const daysAway = Math.max(0, (p.startsAt.getTime() - now.getTime()) / 86_400_000);
+    const original = p.hostType === "NYTO_ORIGINAL" ? 0.15 : 0;
+    const score = fill + original - Math.min(daysAway, 14) * 0.03;
+    if (score > bestScore || (score === bestScore && best && p.startsAt < best.startsAt)) {
+      best = p;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+/**
+ * Plans in the viewer's strongest interest categories first, each category
+ * in start order, capped at FOR_YOU_LIMIT. Empty for someone with no
+ * matching interests: the app then hides the row.
+ */
+export function pickForYou(
+  bookable: readonly PlanRecord[],
+  interests: readonly PlanCategory[],
+  exclude: PlanRecord | null,
+): PlanRecord[] {
+  if (interests.length === 0) return [];
+  const rank = new Map(interests.map((c, i) => [c, i] as const));
+  return bookable
+    .filter((p) => p !== exclude && rank.has(p.category))
+    .sort((a, b) => rank.get(a.category)! - rank.get(b.category)! || byStart(a, b))
+    .slice(0, FOR_YOU_LIMIT);
 }

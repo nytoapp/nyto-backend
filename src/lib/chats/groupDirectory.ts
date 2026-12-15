@@ -111,12 +111,12 @@ export async function listGroupsFor(me: string): Promise<GroupSummary[]> {
           endsAt: true,
           status: true,
           capacity: true,
+          hostUserId: true,
           publicLocation: true,
           venue: { select: { name: true, area: true, coverImageUrl: true } },
           messages: lastMessageInclude,
-          _count: {
-            select: { registrations: { where: { status: { in: ["CONFIRMED", "ATTENDED"] } } } },
-          },
+          // Seats, not bookings: a Duo booking brings two people.
+          registrations: { where: { status: { in: ["CONFIRMED", "ATTENDED"] } }, select: { seats: true } },
         },
       })
     : [];
@@ -155,7 +155,8 @@ export async function listGroupsFor(me: string): Promise<GroupSummary[]> {
         coverImageUrl: m.coverImageUrl ?? m.venue?.coverImageUrl ?? null,
         place: m.venue ? [m.venue.area, m.venue.name].filter(Boolean).join(" · ") : m.publicLocation,
         startsAt: m.startsAt.toISOString(),
-        memberCount: m._count.registrations,
+        // People in the chat, the host included: the same count the chat header shows.
+        memberCount: m.registrations.reduce((n, r) => n + r.seats, 0) + (m.hostUserId ? 1 : 0),
         capacity: m.capacity,
         chat: meetupChatWindow(m),
         lastMessage: last,
@@ -267,7 +268,9 @@ export function sharedInterests(
 
 export function matchLine(top: { label: string; count: number }, total: number): string {
   return top.count === total
-    ? `All ${total} of you are into ${top.label}`
+    ? total === 2
+      ? `You’re both into ${top.label}`
+      : `All ${total} of you are into ${top.label}`
     : `${top.count} of you are into ${top.label}`;
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildExploreFeed, isListable, matchesFilters, sectionOf, partyOptions } from "./feed";
+import { buildExploreFeed, isListable, markHostedByViewer, matchesFilters, matchesSearch, pickFeatured, pickForYou, searchTerms, sectionOf, partyOptions } from "./feed";
 import type { PlanRecord } from "./types";
 
 // Thursday 10 Dec 2026, 12:00 IST (06:30 UTC).
@@ -151,5 +151,93 @@ describe("partyOptions", () => {
   it("has no group offers on free plans", () => {
     expect(partyOptions(plan({ price: 0 })).groupOffers).toEqual([]);
     expect(partyOptions(plan()).groupOffers.length).toBeGreaterThan(0);
+  });
+});
+
+describe("markHostedByViewer", () => {
+  const feed = () =>
+    buildExploreFeed(
+      [plan({ id: "mine" }), plan({ id: "theirs" }), plan({ id: "mine", source: "table" })],
+      {},
+      { city: "Hyderabad", now: NOW },
+    );
+  const all = (f: ReturnType<typeof feed>) => [...f.instant, ...f.open, ...f.comingSoon];
+
+  it("flags only the viewer's own meetups", () => {
+    const marked = all(markHostedByViewer(feed(), new Set(["mine"])));
+    expect(marked.filter((c) => c.hostedByMe).map((c) => `${c.source}:${c.id}`)).toEqual(["meetup:mine"]);
+  });
+
+  it("never recommends the viewer's own plans", () => {
+    const f = buildExploreFeed([plan({ id: "mine", category: "games" }), plan({ id: "theirs", category: "games" })], {}, {
+      city: "Hyderabad",
+      now: NOW,
+      interests: ["games"],
+    });
+    const marked = markHostedByViewer(f, new Set(["mine"]));
+    expect(marked.forYou.map((c) => c.id)).not.toContain("mine");
+    expect(marked.featured?.id).not.toBe("mine");
+  });
+
+  it("leaves the feed untouched for guests and non-hosts", () => {
+    const f = feed();
+    expect(markHostedByViewer(f, new Set())).toBe(f);
+  });
+});
+
+describe("search", () => {
+  it("needs every word, in any order and case, across title, venue, area and category", () => {
+    const p = plan({ title: "Catan & Coffee", venueName: "Café Roastery", area: "Kondapur", category: "games" });
+    expect(matchesSearch(p, searchTerms("roastery CATAN"))).toBe(true);
+    expect(matchesSearch(p, searchTerms("cafe board games"))).toBe(true);
+    expect(matchesSearch(p, searchTerms("catan gachibowli"))).toBe(false);
+  });
+
+  it("ignores stray letters and punctuation", () => {
+    expect(searchTerms("  a , !! ")).toEqual([]);
+    expect(matchesSearch(plan(), searchTerms("a"))).toBe(true);
+  });
+
+  it("narrows the feed and drops the curated extras", () => {
+    const feed = buildExploreFeed(
+      [plan({ id: "a", title: "Padel doubles", category: "sports", coverImageUrl: "x" }), plan({ id: "b", coverImageUrl: "x" })],
+      { q: "padel" },
+      { city: "Hyderabad", now: NOW, interests: ["dining"] },
+    );
+    expect([...feed.instant, ...feed.open].map((c) => c.id)).toEqual(["a"]);
+    expect(feed.featured).toBeNull();
+    expect(feed.forYou).toEqual([]);
+  });
+});
+
+describe("featured", () => {
+  it("prefers fuller, sooner plans by NYTO, clubs or venues, with a photo", () => {
+    const quiet = plan({ id: "quiet", taken: 1, coverImageUrl: "x" });
+    const busy = plan({ id: "busy", hostType: "COMMUNITY", taken: 5, coverImageUrl: "x" });
+    const member = plan({ id: "member", hostType: "MEMBER", taken: 5, coverImageUrl: "x" });
+    const noPhoto = plan({ id: "nophoto", taken: 5 });
+    expect(pickFeatured([quiet, busy, member, noPhoto], NOW)?.id).toBe("busy");
+    expect(pickFeatured([member, noPhoto], NOW)).toBeNull();
+  });
+
+  it("is shown once: never repeated in its section", () => {
+    const feed = buildExploreFeed([plan({ id: "star", coverImageUrl: "x" }), plan({ id: "other" })], {}, { city: "Hyderabad", now: NOW });
+    expect(feed.featured?.id).toBe("star");
+    expect([...feed.instant, ...feed.open].map((c) => c.id)).toEqual(["other"]);
+  });
+});
+
+describe("for you", () => {
+  const dining = plan({ id: "dine", category: "dining" });
+  const games = plan({ id: "game", category: "games", startsAt: ist("2026-12-11T18:00:00") });
+  const music = plan({ id: "gig", category: "music" });
+
+  it("orders by the viewer's strongest category first and leaves out the rest", () => {
+    expect(pickForYou([dining, games, music], ["games", "dining"], null).map((p) => p.id)).toEqual(["game", "dine"]);
+  });
+
+  it("is empty without interests, and never repeats the featured plan", () => {
+    expect(pickForYou([dining], [], null)).toEqual([]);
+    expect(pickForYou([dining, games], ["dining", "games"], dining).map((p) => p.id)).toEqual(["game"]);
   });
 });

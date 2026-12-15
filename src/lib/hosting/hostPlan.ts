@@ -9,7 +9,7 @@ import {
 import { AppError } from "../../middleware/errorHandler";
 import { LAUNCH_CITY } from "../hyderabadAreas";
 import { prisma } from "../prisma";
-import { checkHostPlan, DEFAULT_COVER, minGuestsFor, TIER_LIMITS, type HostPlanInput, type HostTier } from "./rules";
+import { checkHostPlan, defaultCover, minGuestsFor, TIER_LIMITS, type HostPlanInput, type HostTier } from "./rules";
 
 /** Every member-hosted plan in a city lives in one system group. */
 export function membersGroupSlug(city: string): string {
@@ -93,6 +93,10 @@ export async function publishHostedPlan(opts: {
     if (late.length) throw new AppError(late[0].message, 422);
 
     const group = profile.club ?? (await ensureMembersGroup(tx, city));
+    // Without a poster, rotate the category photos across this host's plans.
+    const coverImageUrl =
+      input.coverImageUrl ??
+      defaultCover(input.category, await tx.meetup.count({ where: { hostUserId: opts.userId, category: input.category } }));
     return tx.meetup.create({
       data: {
         groupId: group.id,
@@ -112,7 +116,7 @@ export async function publishHostedPlan(opts: {
         capacity: input.spots,
         minGuests: minGuestsFor(input.spots),
         ticketAmount: input.price,
-        coverImageUrl: input.coverImageUrl ?? DEFAULT_COVER[input.category],
+        coverImageUrl,
       },
       select: { id: true, title: true, startsAt: true, mode: true },
     });

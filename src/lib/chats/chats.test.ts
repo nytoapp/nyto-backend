@@ -108,5 +108,6 @@ describe("shared interests", () => {
   it("phrases the match line", () => {
     expect(matchLine({ label: "Padel", count: 3 }, 3)).toBe("All 3 of you are into Padel");
     expect(matchLine({ label: "Padel", count: 2 }, 5)).toBe("2 of you are into Padel");
+    expect(matchLine({ label: "Padel", count: 2 }, 2)).toBe("You’re both into Padel");
   });
 });
