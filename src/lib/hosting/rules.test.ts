@@ -1,7 +1,7 @@
 import { PlanMode } from "@prisma/client";
 import { describe, expect, it } from "vitest";
 import { showUpPct } from "../clubs";
-import { checkHostPlan, minGuestsFor, type HostPlanInput } from "./rules";
+import { checkHostPlan, DEFAULT_COVERS, defaultCover, minGuestsFor, type HostPlanInput } from "./rules";
 
 const NOW = new Date("2026-12-12T10:00:00Z");
 const HOUR = 3_600_000;
@@ -28,7 +28,7 @@ describe("checkHostPlan", () => {
     expect(fields(plan())).toEqual([]);
   });
 
-  it("holds members to 2–8 spots and organizers to 15–150", () => {
+  it("holds members to 2â€“8 spots and organizers to 15â€“150", () => {
     expect(fields(plan({ spots: 1 }))).toEqual(["spots"]);
     expect(fields(plan({ spots: 9 }))).toEqual(["spots"]);
     expect(fields(plan({ spots: 8 }))).toEqual([]);
@@ -79,5 +79,22 @@ describe("showUpPct", () => {
     expect(showUpPct(4, 0)).toBeNull();
     expect(showUpPct(4, 1)).toBe(80);
     expect(showUpPct(49, 1)).toBe(98);
+  });
+});
+
+describe("defaultCover", () => {
+  it("starts with the category default and rotates through its photos", () => {
+    expect(defaultCover("dining")).toBe("asset://explore/dining_supper.jpg");
+    expect(defaultCover("dining", 1)).toBe("asset://explore/dining_platter.jpg");
+    expect(defaultCover("dining", 3)).toBe("asset://explore/dining_supper.jpg");
+  });
+
+  it("always returns a bundled photo, even for one-photo categories or odd seeds", () => {
+    expect(defaultCover("games", 7)).toBe("asset://explore/board_games.jpg");
+    expect(defaultCover("sports", -1)).toBe("asset://explore/sports_stadium.jpg");
+    for (const [category, pool] of Object.entries(DEFAULT_COVERS)) {
+      expect(pool.length).toBeGreaterThan(0);
+      expect(defaultCover(category as keyof typeof DEFAULT_COVERS, 2.6)).toMatch(/^asset:\/\/explore\/[a-z0-9_]+\.jpg$/);
+    }
   });
 });

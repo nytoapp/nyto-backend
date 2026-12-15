@@ -1,9 +1,10 @@
+import { categoriesForInterests } from "../lib/explore/interests";
 import { prisma } from "../lib/prisma";
 import { CITIES } from "../lib/cities";
 import { PlanAudience, PlanHostType } from "@prisma/client";
 import { Router } from "express";
 import { z } from "zod";
-import { buildExploreFeed, toCardDto } from "../lib/explore/feed";
+import { buildExploreFeed, markHostedByViewer, toCardDto } from "../lib/explore/feed";
 import { loadExplorePlans, loadPlanDetail } from "../lib/explore/repository";
 import { PLAN_CATEGORIES } from "../lib/explore/types";
 import { LAUNCH_CITY } from "../lib/hyderabadAreas";
@@ -37,6 +38,11 @@ const feedQuery = z.object({
   price: optionalEnum(["free", "under500", "500to1000", "over1000"] as const),
   audience: optionalEnum(Object.values(PlanAudience) as [PlanAudience, ...PlanAudience[]]),
   hostType: optionalEnum(Object.values(PlanHostType) as [PlanHostType, ...PlanHostType[]]),
+  q: z
+    .string()
+    .max(120)
+    .optional()
+    .transform((v) => v?.trim() || undefined),
 });
 
 /** GET /explore — the sectioned discovery feed. */
@@ -52,9 +58,24 @@ exploreRouter.get("/", async (req, res, next) => {
     }
     const { city, ...filters } = parsed.data;
     const now = new Date();
-    const plans = await loadExplorePlans(city, now);
+    const viewer = (req as AuthedRequest).userId;
+    const [plans, hosted, me] = await Promise.all([
+      loadExplorePlans(city, now),
+      viewer
+        ? prisma.meetup.findMany({
+            where: { hostUserId: viewer, status: "PUBLISHED", startsAt: { gt: now } },
+            select: { id: true },
+          })
+        : [],
+      viewer ? prisma.user.findUnique({ where: { id: viewer }, select: { interests: true } }) : null,
+    ]);
+    const feed = buildExploreFeed(plans, filters, {
+      city,
+      now,
+      interests: categoriesForInterests(me?.interests ?? []),
+    });
     res.set("Cache-Control", "private, max-age=15");
-    res.json(buildExploreFeed(plans, filters, { city, now }));
+    res.json(markHostedByViewer(feed, new Set(hosted.map((m) => m.id))));
   } catch (err) {
     next(err);
   }

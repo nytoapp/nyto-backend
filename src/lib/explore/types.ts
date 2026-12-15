@@ -83,6 +83,8 @@ export interface ExploreFilters {
   price?: PriceFilter;
   audience?: PlanAudience;
   hostType?: PlanHostType;
+  /** Free-text search; every word must appear in the plan (title, venue, area, host…). */
+  q?: string;
 }
 
 /** Public card shape (JSON). Dates are ISO strings. */
@@ -113,6 +115,8 @@ export interface PlanCardDto {
   mode: PlanMode;
   hostName: string | null;
   party: PartyOptionsDto;
+  /** The signed-in viewer hosts this plan: the app shows "You're hosting", not Book. */
+  hostedByMe?: boolean;
 }
 
 export interface ExploreFeedDto {
@@ -121,4 +125,14 @@ export interface ExploreFeedDto {
   instant: PlanCardDto[];
   open: PlanCardDto[];
   comingSoon: PlanCardDto[];
+  /**
+   * One standout plan shown above the sections, only while browsing with no
+   * filters or search. It is not repeated in its section.
+   */
+  featured: PlanCardDto | null;
+  /**
+   * Plans in the categories the viewer's interests point to (signed in,
+   * browsing only). May repeat cards from the sections, like a curated row.
+   */
+  forYou: PlanCardDto[];
 }
