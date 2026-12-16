@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { istAt, nextWeekday, tonight } from "./exploreDemo";
+import { istAt, nextWeekday, todayAt } from "./exploreDemo";
 
 const ist = (iso: string) => new Date(`${iso}+05:30`);
 // Thursday 10 Dec 2026, 12:00 IST.
@@ -17,12 +17,12 @@ describe("demo date helpers", () => {
     expect(istAt(lateNight, 0, "20:00")).toEqual(ist("2026-12-11T20:00:00"));
   });
 
-  it("tonight keeps the requested time when it is over an hour away", () => {
-    expect(tonight(NOON_THU, "20:00")).toEqual(ist("2026-12-10T20:00:00"));
+  it("todayAt keeps the requested time when it is over an hour away", () => {
+    expect(todayAt(NOON_THU, "20:00")).toEqual(ist("2026-12-10T20:00:00"));
   });
 
-  it("tonight moves to the next half hour at least 90 minutes out", () => {
-    expect(tonight(ist("2026-12-10T19:40:00"), "20:00")).toEqual(ist("2026-12-10T21:30:00"));
+  it("todayAt moves to the next half hour at least 90 minutes out", () => {
+    expect(todayAt(ist("2026-12-10T19:40:00"), "20:00")).toEqual(ist("2026-12-10T21:30:00"));
   });
 
   it("nextWeekday finds the coming day and respects minDays", () => {

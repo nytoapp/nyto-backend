@@ -40,7 +40,7 @@ function plan(overrides: Partial<PlanRecord> = {}): PlanRecord {
 }
 
 describe("sectionOf", () => {
-  it("puts tonight's plans in instant", () => {
+  it("puts today's plans in instant", () => {
     expect(sectionOf(plan(), NOW)).toBe("instant");
   });
 
@@ -53,7 +53,7 @@ describe("sectionOf", () => {
     expect(sectionOf(plan({ startsAt: ist("2026-12-12T19:30:00") }), NOW)).toBe("open");
   });
 
-  it("puts plans whose booking hasn't opened in comingSoon, even if tonight", () => {
+  it("puts plans whose booking hasn't opened in comingSoon, even if today", () => {
     expect(sectionOf(plan({ bookingOpensAt: ist("2026-12-10T18:00:00") }), NOW)).toBe("comingSoon");
   });
 });

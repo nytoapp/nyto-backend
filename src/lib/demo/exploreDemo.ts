@@ -42,11 +42,11 @@ export function istAt(now: Date, dayOffset: number, hhmm: string): Date {
 }
 
 /**
- * Tonight at [hhmm] if that is at least an hour away. Otherwise the next
+ * Today at [hhmm] if that is at least an hour away. Otherwise the next
  * half-hour that is at least 90 minutes away, so "Instant" plans always
  * have a future start.
  */
-export function tonight(now: Date, hhmm: string): Date {
+export function todayAt(now: Date, hhmm: string): Date {
   const target = istAt(now, 0, hhmm);
   if (target.getTime() - now.getTime() >= 60 * 60_000) return target;
   const half = 30 * 60_000;
@@ -97,7 +97,7 @@ type TableSpec = {
 const TABLES: TableSpec[] = [
   {
     id: "demo-t-jubilee-supper", venueId: "demo-v-olive", title: "Jubilee Candlelit Supper Club", type: NytoTableType.COUPLES,
-    startsAt: (n) => tonight(n, "20:00"), price: 1199, capacity: 6, minGuests: 4, guests: 4,
+    startsAt: (n) => todayAt(n, "20:00"), price: 1199, capacity: 6, minGuests: 4, guests: 4,
     cover: "dining_supper", photos: ["dining_platter", "dining_cocktails"],
     vibe: "Three couples, one chef’s tasting table. Conversation for two, then six.",
     inclusions: ["3-course chef’s tasting menu", "Shared artisanal dessert platter", "Welcome botanical spritz"],
@@ -124,7 +124,7 @@ const MEETUPS: MeetupSpec[] = [
   {
     id: "demo-m-indie-cinema", groupId: "demo-g-members", venueId: "demo-v-platinum", title: "Late-Night Indie Cinema & Espresso",
     subtitle: "Don’t want to go solo? Match first, then book seats next to each other in chat.", category: "movies",
-    hostType: PlanHostType.MEMBER, audience: PlanAudience.SOLO, startsAt: (n) => tonight(n, "21:30"),
+    hostType: PlanHostType.MEMBER, audience: PlanAudience.SOLO, startsAt: (n) => todayAt(n, "21:30"),
     price: 0, capacity: 4, minGuests: 2, guests: 2, paymentNote: "Split tickets in chat",
     cover: "movies_cinema", photos: ["movies_indie"],
     inclusions: ["No ticket risk until you’re matched", "Pick seats together in chat", "Optional 20-minute coffee walk after"],
@@ -133,7 +133,7 @@ const MEETUPS: MeetupSpec[] = [
   {
     id: "demo-m-arsenal-watch", groupId: "demo-g-skydeck", venueId: "demo-v-skydeck", title: "Premier League Watch Party: Arsenal vs Chelsea",
     subtitle: "Reserved front-screen sofa zone for football fans, with half-time trivia.", category: "sports",
-    hostType: PlanHostType.VENUE, audience: PlanAudience.OPEN, startsAt: (n) => tonight(n, "20:30"),
+    hostType: PlanHostType.VENUE, audience: PlanAudience.OPEN, startsAt: (n) => todayAt(n, "20:30"),
     price: 350, capacity: 8, minGuests: 4, guests: 5, paymentNote: "Cover + 1 drink",
     cover: "sports_stadium", photos: ["dining_platter"],
     inclusions: ["Reserved front-screen lounge seating", "1 craft pint or zero-proof cooler", "Half-time score prediction prize"],

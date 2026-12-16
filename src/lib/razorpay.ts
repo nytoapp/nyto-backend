@@ -115,6 +115,8 @@ export type RazorpayPaymentSnapshot = {
   amountPaise: number;
   currency: string;
   status: string;
+  /** How the guest paid, as Razorpay reports it ("upi", "card", "netbanking"...). */
+  method: string;
 };
 
 /** Fetch payment from Razorpay and normalize fields we reconcile against. */
@@ -128,6 +130,7 @@ export async function fetchRazorpayPayment(
     amount?: number | string;
     currency?: string;
     status?: string;
+    method?: string;
   };
   return {
     id: String(payment.id ?? paymentId),
@@ -135,6 +138,7 @@ export async function fetchRazorpayPayment(
     amountPaise: Number(payment.amount ?? 0),
     currency: String(payment.currency ?? "INR"),
     status: String(payment.status ?? ""),
+    method: String(payment.method ?? ""),
   };
 }
 

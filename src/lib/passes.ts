@@ -44,19 +44,48 @@ export type HostedPlan = {
   coverImageUrl: string | null;
   startsAt: string;
   status: string;
+  /** Where the plan is in time, so the card can say "Live now" or "Ended". */
+  phase: HostedPhase;
   sold: number;
   capacity: number;
 };
+
+export type HostedPhase = "UPCOMING" | "LIVE" | "ENDED";
+
+const PHASE_RANK: Record<HostedPhase, number> = {
+  LIVE: 0,
+  UPCOMING: 1,
+  ENDED: 2,
+};
+
+/** Live first, then the next one up, then the most recent past ones. */
+export function sortHosted(plans: HostedPlan[]): HostedPlan[] {
+  return [...plans].sort(
+    (a, b) =>
+      PHASE_RANK[a.phase] - PHASE_RANK[b.phase] ||
+      (a.phase === "ENDED"
+        ? b.startsAt.localeCompare(a.startsAt)
+        : a.startsAt.localeCompare(b.startsAt)),
+  );
+}
 
 const HISTORY_LIMIT = 60;
 
 function refundOf(
   status: PassStatus,
-  payment: { amount: number; refundAmount: number | null; status: string } | null,
+  payment: {
+    amount: number;
+    refundAmount: number | null;
+    status: string;
+  } | null,
 ): Pass["refund"] {
   if (status !== "CANCELLED" || !payment) return null;
-  if (payment.status !== "CAPTURED" && payment.status !== "REFUNDED") return null;
-  const amount = Math.min(payment.refundAmount ?? payment.amount, payment.amount);
+  if (payment.status !== "CAPTURED" && payment.status !== "REFUNDED")
+    return null;
+  const amount = Math.min(
+    payment.refundAmount ?? payment.amount,
+    payment.amount,
+  );
   return amount > 0 ? { amount, done: payment.status === "REFUNDED" } : null;
 }
 
@@ -88,7 +117,10 @@ export async function listPasses(me: string, now = new Date()) {
       },
     }),
     prisma.meetupRegistration.findMany({
-      where: { userId: me, status: { not: MeetupRegistrationStatus.PENDING_PAYMENT } },
+      where: {
+        userId: me,
+        status: { not: MeetupRegistrationStatus.PENDING_PAYMENT },
+      },
       orderBy: { createdAt: "desc" },
       take: HISTORY_LIMIT,
       select: {
@@ -115,7 +147,10 @@ export async function listPasses(me: string, now = new Date()) {
       },
     }),
     prisma.meetup.findMany({
-      where: { hostUserId: me, status: { in: ["DRAFT", "PUBLISHED", "COMPLETED"] } },
+      where: {
+        hostUserId: me,
+        status: { in: ["DRAFT", "PUBLISHED", "COMPLETED"] },
+      },
       orderBy: { startsAt: "desc" },
       take: HISTORY_LIMIT,
       select: {
@@ -124,6 +159,7 @@ export async function listPasses(me: string, now = new Date()) {
         category: true,
         coverImageUrl: true,
         startsAt: true,
+        endsAt: true,
         status: true,
         capacity: true,
         registrations: {
@@ -137,9 +173,15 @@ export async function listPasses(me: string, now = new Date()) {
   const passes: Pass[] = [
     ...bookings.map((b): Pass => {
       const t = b.table;
-      const window = computeChatWindow({ startsAt: t.startsAt, cancelled: t.status === "CANCELLED" }, now);
+      const window = computeChatWindow(
+        { startsAt: t.startsAt, cancelled: t.status === "CANCELLED" },
+        now,
+      );
       const status = b.status as PassStatus;
-      const paid = b.payment?.status === "CAPTURED" || b.payment?.status === "REFUNDED" ? b.payment.amount : (b.amountPaid ?? 0);
+      const paid =
+        b.payment?.status === "CAPTURED" || b.payment?.status === "REFUNDED"
+          ? b.payment.amount
+          : (b.amountPaid ?? 0);
       return {
         id: b.id,
         source: "table",
@@ -157,17 +199,27 @@ export async function listPasses(me: string, now = new Date()) {
         paid,
         refund: refundOf(status, b.payment),
         checkedIn: b.checkedInAt !== null,
-        cancel: status === "CONFIRMED" ? cancelTerms({ startsAt: t.startsAt, paid, now }) : null,
+        cancel:
+          status === "CONFIRMED"
+            ? cancelTerms({ startsAt: t.startsAt, paid, now })
+            : null,
       };
     }),
     ...registrations.map((r): Pass => {
       const m = r.meetup;
       const window = computeChatWindow(
-        { startsAt: m.startsAt, endsAt: m.endsAt, cancelled: m.status === "CANCELLED" },
+        {
+          startsAt: m.startsAt,
+          endsAt: m.endsAt,
+          cancelled: m.status === "CANCELLED",
+        },
         now,
       );
       const status = r.status as PassStatus;
-      const paid = r.payment?.status === "CAPTURED" || r.payment?.status === "REFUNDED" ? r.payment.amount : (r.amountPaid ?? 0);
+      const paid =
+        r.payment?.status === "CAPTURED" || r.payment?.status === "REFUNDED"
+          ? r.payment.amount
+          : (r.amountPaid ?? 0);
       return {
         id: r.id,
         source: "meetup",
@@ -175,7 +227,9 @@ export async function listPasses(me: string, now = new Date()) {
         title: m.title,
         category: categoryFrom(m.category, m.title),
         coverImageUrl: m.coverImageUrl ?? m.venue?.coverImageUrl ?? null,
-        place: m.venue ? [m.venue.area, m.venue.name].filter(Boolean).join(" · ") : m.publicLocation,
+        place: m.venue
+          ? [m.venue.area, m.venue.name].filter(Boolean).join(" · ")
+          : m.publicLocation,
         startsAt: m.startsAt.toISOString(),
         endsAt: window.eventEndsAt,
         status,
@@ -185,12 +239,16 @@ export async function listPasses(me: string, now = new Date()) {
         paid,
         refund: refundOf(status, r.payment),
         checkedIn: r.checkedInAt !== null,
-        cancel: status === "CONFIRMED" ? cancelTerms({ startsAt: m.startsAt, paid, now }) : null,
+        cancel:
+          status === "CONFIRMED"
+            ? cancelTerms({ startsAt: m.startsAt, paid, now })
+            : null,
       };
     }),
   ];
 
-  const isUpcoming = (p: Pass) => p.status === "CONFIRMED" && new Date(p.endsAt) > now;
+  const isUpcoming = (p: Pass) =>
+    p.status === "CONFIRMED" && new Date(p.endsAt) > now;
   // A checkout left unpaid is cancelled too, but it never became a pass:
   // passes get their entry code on confirmation, so no code means no pass.
   const wasEverAPass = (p: Pass) => p.status !== "CANCELLED" || p.code !== null;
@@ -203,18 +261,33 @@ export async function listPasses(me: string, now = new Date()) {
     .map((p) => ({ ...p, cancel: null }))
     .sort((a, b) => b.startsAt.localeCompare(a.startsAt));
 
-  const hostedPlans: HostedPlan[] = hosted.map((m) => ({
-    planId: m.id,
-    title: m.title,
-    category: categoryFrom(m.category, m.title),
-    coverImageUrl: m.coverImageUrl,
-    startsAt: m.startsAt.toISOString(),
-    status: m.status,
-    sold: m.registrations.reduce((n, r) => n + r.seats, 0),
-    capacity: m.capacity,
-  }));
+  const hostedPlans: HostedPlan[] = hosted.map((m) => {
+    const ends = new Date(
+      computeChatWindow(
+        { startsAt: m.startsAt, endsAt: m.endsAt, cancelled: false },
+        now,
+      ).eventEndsAt,
+    );
+    const phase: HostedPhase =
+      m.status === "COMPLETED" || now >= ends
+        ? "ENDED"
+        : now >= m.startsAt
+          ? "LIVE"
+          : "UPCOMING";
+    return {
+      planId: m.id,
+      title: m.title,
+      category: categoryFrom(m.category, m.title),
+      coverImageUrl: m.coverImageUrl,
+      startsAt: m.startsAt.toISOString(),
+      status: m.status,
+      phase,
+      sold: m.registrations.reduce((n, r) => n + r.seats, 0),
+      capacity: m.capacity,
+    };
+  });
 
-  return { upcoming, past, hosted: hostedPlans };
+  return { upcoming, past, hosted: sortHosted(hostedPlans) };
 }
 
 // ── Profile stats ──────────────────────────────────────────────────────────
@@ -222,7 +295,10 @@ export async function listPasses(me: string, now = new Date()) {
 /** Below this many finished plans a percentage means little: none is shown. */
 export const RELIABILITY_MIN_PLANS = 3;
 
-export function reliabilityPct(attended: number, noShows: number): number | null {
+export function reliabilityPct(
+  attended: number,
+  noShows: number,
+): number | null {
   const finished = attended + noShows;
   if (finished < RELIABILITY_MIN_PLANS) return null;
   return Math.round((attended / finished) * 100);
@@ -230,7 +306,10 @@ export function reliabilityPct(attended: number, noShows: number): number | null
 
 export async function profileStats(me: string) {
   const [user, bookingCounts, regCounts] = await Promise.all([
-    prisma.user.findUniqueOrThrow({ where: { id: me }, select: { currentStreak: true } }),
+    prisma.user.findUniqueOrThrow({
+      where: { id: me },
+      select: { currentStreak: true },
+    }),
     prisma.booking.groupBy({
       by: ["status"],
       where: { userId: me, status: { in: ["ATTENDED", "NO_SHOW"] } },
@@ -264,7 +343,11 @@ export async function myPassFor(
 ): Promise<{ id: string; code: string | null; seats: number } | null> {
   if (source === "table") {
     const b = await prisma.booking.findFirst({
-      where: { tableId: planId, userId, status: { in: [BookingStatus.CONFIRMED, BookingStatus.ATTENDED] } },
+      where: {
+        tableId: planId,
+        userId,
+        status: { in: [BookingStatus.CONFIRMED, BookingStatus.ATTENDED] },
+      },
       orderBy: { createdAt: "desc" },
       select: { id: true, checkInCode: true, seatsBooked: true },
     });
@@ -274,7 +357,12 @@ export async function myPassFor(
     where: {
       meetupId: planId,
       userId,
-      status: { in: [MeetupRegistrationStatus.CONFIRMED, MeetupRegistrationStatus.ATTENDED] },
+      status: {
+        in: [
+          MeetupRegistrationStatus.CONFIRMED,
+          MeetupRegistrationStatus.ATTENDED,
+        ],
+      },
     },
     select: { id: true, checkInCode: true, seats: true },
   });
