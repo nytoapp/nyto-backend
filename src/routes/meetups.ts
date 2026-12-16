@@ -28,6 +28,7 @@ import {
   paymentMode,
   verifyRazorpayPaymentSignature,
 } from "../lib/razorpay";
+import { checkoutPrefill } from "../lib/payments/prefill";
 import {
   optionalAuth,
   requireAuth,
@@ -377,6 +378,7 @@ meetupsRouter.post(
         currency: order.currency,
         registrationId: reg.id,
         pricing: money,
+        prefill: await checkoutPrefill(req.userId!),
       });
     } catch (err) {
       next(err);

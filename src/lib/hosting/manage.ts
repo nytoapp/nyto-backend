@@ -184,7 +184,8 @@ export async function hostOverview(opts: { userId: string; now?: Date }) {
     tier: profile.tier,
     club: profile.club ? { ...profile.club, followers } : null,
     liveCount: profile.liveCount,
-    upcoming: rows.filter((r) => r.startsAt > now),
-    recent: rows.filter((r) => r.startsAt <= now).reverse(),
+    // A started plan stays current while its door is open, so the host can still check guests in.
+    upcoming: rows.filter((r) => r.door !== "closed"),
+    recent: rows.filter((r) => r.door === "closed").reverse(),
   };
 }

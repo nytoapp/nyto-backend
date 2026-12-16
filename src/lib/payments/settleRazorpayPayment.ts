@@ -75,8 +75,9 @@ export async function settleRazorpayPayment(opts: {
     }
   }
 
+  let snapshot: Awaited<ReturnType<typeof assertRazorpayPaymentMatchesOrder>>;
   try {
-    await assertRazorpayPaymentMatchesOrder({
+    snapshot = await assertRazorpayPaymentMatchesOrder({
       orderId: opts.orderId,
       paymentId: opts.paymentId,
       expectedAmountInr: stored.amount,
@@ -92,7 +93,7 @@ export async function settleRazorpayPayment(opts: {
     userId: owner.userId,
     provider: PaymentProvider.RAZORPAY,
     providerRef: opts.paymentId,
-    method: opts.method ?? PaymentMethod.UNKNOWN,
+    method: opts.method ?? toPaymentMethod(snapshot.method),
   };
 
   try {
@@ -180,3 +181,15 @@ async function refundUnusablePayment(
 /** Shown when a payment arrived after the seat could no longer be given. */
 export const PAYMENT_REFUNDED_MESSAGE =
   "Your spot was no longer held, so we’ve refunded the full amount. It reaches your account in 5–7 working days. Please book again.";
+
+/** Pure: Razorpay’s method name to ours. Wallets and netbanking aren’t tracked separately yet. */
+export function toPaymentMethod(raw: string | undefined): PaymentMethod {
+  switch ((raw ?? "").toLowerCase()) {
+    case "upi":
+      return PaymentMethod.UPI;
+    case "card":
+      return PaymentMethod.CARD;
+    default:
+      return PaymentMethod.UNKNOWN;
+  }
+}

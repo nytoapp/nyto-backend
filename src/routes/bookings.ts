@@ -33,6 +33,7 @@ import {
   paymentMode,
   verifyRazorpayPaymentSignature,
 } from "../lib/razorpay";
+import { checkoutPrefill } from "../lib/payments/prefill";
 import { env, stubPayAllowed } from "../config/env";
 import { requireAuth, type AuthedRequest } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
@@ -363,6 +364,7 @@ bookingsRouter.post(
         currency: order.currency,
         bookingId: booking.id,
         pricing: money,
+        prefill: await checkoutPrefill(req.userId!),
       });
     } catch (err) {
       next(err);
