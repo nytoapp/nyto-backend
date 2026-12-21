@@ -8,6 +8,7 @@ import type {
   PlanSection,
 } from "./types";
 import { GROUP_OFFERS, MAX_PARTY_SEATS, PRIVATE_HOLD_FEE_INR } from "../pricing";
+import type { FreeTime } from "../profileIntents";
 
 /**
  * Pure Explore feed logic: sectioning, filtering and ordering.
@@ -64,6 +65,32 @@ export function isNarrowed(f: ExploreFilters): boolean {
 /** Calendar date (YYYY-MM-DD) of [d] in [timeZone]. */
 export function localDate(d: Date, timeZone = DEFAULT_TIME_ZONE): string {
   return d.toLocaleDateString("en-CA", { timeZone });
+}
+
+function localHour(d: Date, timeZone: string): number {
+  return Number(d.toLocaleTimeString("en-GB", { hour: "2-digit", hourCycle: "h23", timeZone }).slice(0, 2));
+}
+
+/**
+ * Whether a plan starting at [start] falls in one of the member's usual free
+ * times (local clock): mornings before noon, afternoons 12–5, evenings from
+ * 5, weekends Sat/Sun. Same rule as the app's FreeTime.fits.
+ */
+export function fitsFreeTimes(start: Date, times: readonly FreeTime[], timeZone = DEFAULT_TIME_ZONE): boolean {
+  const hour = localHour(start, timeZone);
+  const weekday = localWeekday(start, timeZone);
+  return times.some((t) => {
+    switch (t) {
+      case "morning":
+        return hour < 12;
+      case "afternoon":
+        return hour >= 12 && hour < 17;
+      case "evening":
+        return hour >= 17;
+      case "weekend":
+        return weekday === 0 || weekday === 6;
+    }
+  });
 }
 
 function localWeekday(d: Date, timeZone: string): number {
@@ -216,6 +243,8 @@ export function buildExploreFeed(
     timeZone?: string;
     /** Categories the viewer's interests point to, strongest first (see interests.ts). */
     interests?: readonly PlanCategory[];
+    /** When the viewer is usually free; plans at those times lead For you. */
+    freeTimes?: readonly FreeTime[];
   },
 ): ExploreFeedDto {
   const now = opts.now ?? new Date();
@@ -244,7 +273,7 @@ export function buildExploreFeed(
   const browsing = !isNarrowed(filters);
   const featured = browsing ? pickFeatured([...sections.instant, ...sections.open], now) : null;
   const without = (list: PlanRecord[]) => (featured ? list.filter((p) => p !== featured) : list);
-  const forYou = browsing ? pickForYou([...sections.instant, ...sections.open], opts.interests ?? [], featured) : [];
+  const forYou = browsing ? pickForYou([...sections.instant, ...sections.open], opts.interests ?? [], featured, opts.freeTimes ?? [], tz) : [];
 
   return {
     city: opts.city,
@@ -285,18 +314,22 @@ export function pickFeatured(bookable: readonly PlanRecord[], now: Date): PlanRe
 
 /**
  * Plans in the viewer's strongest interest categories first, each category
- * in start order, capped at FOR_YOU_LIMIT. Empty for someone with no
- * matching interests: the app then hides the row.
+ * in start order, capped at FOR_YOU_LIMIT. Plans at the member's usual free
+ * times come first. Empty for someone with no matching interests: the app
+ * then hides the row.
  */
 export function pickForYou(
   bookable: readonly PlanRecord[],
   interests: readonly PlanCategory[],
   exclude: PlanRecord | null,
+  freeTimes: readonly FreeTime[] = [],
+  timeZone = DEFAULT_TIME_ZONE,
 ): PlanRecord[] {
   if (interests.length === 0) return [];
   const rank = new Map(interests.map((c, i) => [c, i] as const));
+  const free = (p: PlanRecord) => (freeTimes.length === 0 || fitsFreeTimes(p.startsAt, freeTimes, timeZone) ? 0 : 1);
   return bookable
     .filter((p) => p !== exclude && rank.has(p.category))
-    .sort((a, b) => rank.get(a.category)! - rank.get(b.category)! || byStart(a, b))
+    .sort((a, b) => free(a) - free(b) || rank.get(a.category)! - rank.get(b.category)! || byStart(a, b))
     .slice(0, FOR_YOU_LIMIT);
 }

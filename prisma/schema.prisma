@@ -220,6 +220,8 @@ model User {
   interests          String[]           @default([])
   /// Onboarding "What brings you to NYTO?" — see src/lib/profileIntents.ts
   intents            String[]           @default([])
+  /// When they are usually free: morning | afternoon | evening | weekend
+  freeTimes          String[]           @default([])
   isAgeVerified      Boolean            @default(false)
   verificationStatus VerificationStatus @default(PENDING)
   attendanceCount    Int                @default(0)

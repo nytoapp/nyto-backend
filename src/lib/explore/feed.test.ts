@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildExploreFeed, isListable, markHostedByViewer, matchesFilters, matchesSearch, pickFeatured, pickForYou, searchTerms, sectionOf, partyOptions } from "./feed";
+import { buildExploreFeed, fitsFreeTimes, isListable, markHostedByViewer, matchesFilters, matchesSearch, pickFeatured, pickForYou, searchTerms, sectionOf, partyOptions } from "./feed";
 import type { PlanRecord } from "./types";
 
 // Thursday 10 Dec 2026, 12:00 IST (06:30 UTC).
@@ -239,5 +239,28 @@ describe("for you", () => {
   it("is empty without interests, and never repeats the featured plan", () => {
     expect(pickForYou([dining], [], null)).toEqual([]);
     expect(pickForYou([dining, games], ["dining", "games"], dining).map((p) => p.id)).toEqual(["game"]);
+  });
+});
+
+describe("free times", () => {
+  // Mon 21 Dec 2026, IST. Saturday is the 26th.
+  const istOn = (day: number, hh: number) => new Date(Date.UTC(2026, 11, day, hh, 0) - 330 * 60_000);
+
+  it("reads the local clock across the whole day", () => {
+    expect(fitsFreeTimes(istOn(22, 7), ["morning"])).toBe(true);
+    expect(fitsFreeTimes(istOn(22, 14), ["afternoon"])).toBe(true);
+    expect(fitsFreeTimes(istOn(22, 20), ["evening"])).toBe(true);
+    expect(fitsFreeTimes(istOn(22, 20), ["morning", "afternoon"])).toBe(false);
+    expect(fitsFreeTimes(istOn(26, 10), ["weekend"])).toBe(true);
+    expect(fitsFreeTimes(istOn(22, 10), ["weekend"])).toBe(false);
+  });
+
+  it("puts plans at the member's free times first in For you", () => {
+    const dinner = plan({ id: "dinner", category: "dining", startsAt: istOn(22, 20) });
+    const brunch = plan({ id: "brunch", category: "dining", startsAt: istOn(26, 10) });
+    const quiz = plan({ id: "quiz", category: "games", startsAt: istOn(22, 14) });
+    const picked = pickForYou([dinner, brunch, quiz], ["dining", "games"], null, ["weekend"]);
+    expect(picked.map((p) => p.id)).toEqual(["brunch", "dinner", "quiz"]);
+    expect(pickForYou([dinner, brunch, quiz], ["dining", "games"], null).map((p) => p.id)).toEqual(["dinner", "brunch", "quiz"]);
   });
 });

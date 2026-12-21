@@ -1,4 +1,5 @@
 import { categoriesForInterests } from "../lib/explore/interests";
+import { isFreeTime } from "../lib/profileIntents";
 import { prisma } from "../lib/prisma";
 import { CITIES } from "../lib/cities";
 import { PlanAudience, PlanHostType } from "@prisma/client";
@@ -67,12 +68,13 @@ exploreRouter.get("/", async (req, res, next) => {
             select: { id: true },
           })
         : [],
-      viewer ? prisma.user.findUnique({ where: { id: viewer }, select: { interests: true } }) : null,
+      viewer ? prisma.user.findUnique({ where: { id: viewer }, select: { interests: true, freeTimes: true } }) : null,
     ]);
     const feed = buildExploreFeed(plans, filters, {
       city,
       now,
       interests: categoriesForInterests(me?.interests ?? []),
+      freeTimes: (me?.freeTimes ?? []).filter(isFreeTime),
     });
     res.set("Cache-Control", "private, max-age=15");
     res.json(markHostedByViewer(feed, new Set(hosted.map((m) => m.id))));
