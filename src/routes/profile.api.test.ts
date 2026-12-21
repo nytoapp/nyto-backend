@@ -65,4 +65,23 @@ describe("Profile API — onboarding intents", () => {
       expect((res.json.user as Json).intents).toEqual(["discover", "host"]);
     });
   });
+
+  it("saves when the member is usually free, de-duplicated", async () => {
+    if (!reachable) return;
+    await withTestServer(async (base) => {
+      const res = await api(base, "PATCH", "/auth/me", token, { freeTimes: ["weekend", "morning", "weekend"] });
+      expect(res.status).toBe(200);
+      expect((res.json.user as Json).freeTimes).toEqual(["weekend", "morning"]);
+    });
+    const stored = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { freeTimes: true } });
+    expect(stored.freeTimes).toEqual(["weekend", "morning"]);
+  });
+
+  it("rejects a free time the app doesn't offer", async () => {
+    if (!reachable) return;
+    await withTestServer(async (base) => {
+      const res = await api(base, "PATCH", "/auth/me", token, { freeTimes: ["night"] });
+      expect(res.status).toBe(400);
+    });
+  });
 });

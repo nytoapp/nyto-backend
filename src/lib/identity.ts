@@ -139,6 +139,7 @@ export function publicUser(user: User) {
     datingIntent: user.datingIntent,
     interests: user.interests,
     intents: user.intents,
+    freeTimes: user.freeTimes,
     verificationStatus: user.verificationStatus,
     isAgeVerified: user.isAgeVerified,
     attendanceCount: user.attendanceCount,

@@ -30,7 +30,7 @@ import {
 } from "../lib/tokens";
 import { requireAuth, type AuthedRequest } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
-import { PROFILE_INTENTS } from "../lib/profileIntents";
+import { FREE_TIMES, PROFILE_INTENTS } from "../lib/profileIntents";
 import {
   authProviderLimiter,
   otpRequestLimiter,
@@ -86,6 +86,11 @@ const profileSchema = z.object({
   tableOneLiner: z.string().trim().min(2).max(80).optional(),
   datingIntent: z.enum(["women", "men", "open"]).optional(),
   interests: z.array(z.string().trim().min(1)).max(20).optional(),
+  freeTimes: z
+    .array(z.enum(FREE_TIMES))
+    .max(FREE_TIMES.length)
+    .transform((list) => [...new Set(list)])
+    .optional(),
   intents: z
     .array(z.enum(PROFILE_INTENTS))
     .max(PROFILE_INTENTS.length)
@@ -375,6 +380,7 @@ authRouter.patch(
         datingIntent?: string;
         interests?: string[];
         intents?: string[];
+        freeTimes?: string[];
       } = {};
 
       if (body.firstName) {
@@ -388,6 +394,7 @@ authRouter.patch(
       if (body.datingIntent) data.datingIntent = body.datingIntent;
       if (body.interests) data.interests = body.interests;
       if (body.intents) data.intents = body.intents;
+      if (body.freeTimes) data.freeTimes = body.freeTimes;
       if (body.dateOfBirth) {
         const dob = parseDob(body.dateOfBirth);
         if (ageFromDob(dob) < 18) throw new AppError("You must be 18 or older");
