@@ -253,6 +253,9 @@ model User {
   hostApplications    HostApplication[]
   meetupGroupsHosted  Meetup[]               @relation("MeetupHost")
   ownedClubs          MeetupGroup[]          @relation("ClubOwner")
+  sparePosts          SparePost[]            @relation("SparePoster")
+  spareClaims         SpareClaim[]
+  spareReports        SpareReport[]
   meetupGroupMembers  MeetupGroupMember[]
   meetupRegistrations MeetupRegistration[]
   meetupMessages      MeetupMessage[]
@@ -914,4 +917,98 @@ enum PlanAudience {
   SOLO
   COUPLES
   WOMEN_LED
+}
+
+// ── Spare spots ──────────────────────────────────────────────────────────
+// A member with a spare movie ticket, an open place in a game or seats at a
+// table posts it; someone nearby claims it. Free on NYTO: any price is paid
+// to the poster directly, and a movie ticket never above its printed price.
+
+enum SpareKind {
+  MOVIE
+  SPORTS
+  DINING
+}
+
+enum SpareStatus {
+  OPEN
+  CANCELLED
+}
+
+model SparePost {
+  id           String      @id @default(cuid())
+  posterId     String
+  kind         SpareKind
+  /// Movie name, sport, or restaurant.
+  title        String
+  /// Theatre, ground or restaurant as people know it.
+  venueName    String
+  area         String?
+  /// Map point for distance and directions. Optional: a post without one
+  /// still lists, just without "2.4 km away".
+  lat          Float?
+  lng          Float?
+  startsAt     DateTime
+  spots        Int
+  /// Rupees per spot, paid to the poster. 0 = free; null = split the bill.
+  pricePerSpot Int?
+  /// Movie only: the price printed on each ticket. pricePerSpot <= faceValue.
+  faceValue    Int?
+  /// Movie only: seat numbers, e.g. "H12, H13".
+  seats        String?
+  note         String?
+  status       SpareStatus @default(OPEN)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  poster  User          @relation("SparePoster", fields: [posterId], references: [id], onDelete: Cascade)
+  claims  SpareClaim[]
+  reports SpareReport[]
+  ticket  SpareTicket?
+
+  @@index([status, startsAt])
+  @@index([posterId])
+  @@map("spare_posts")
+}
+
+/// The ticket image, kept apart so lists never load the bytes. Shown only to
+/// the poster and, from an hour before the start, to whoever claimed it.
+model SpareTicket {
+  postId    String   @id
+  mime      String
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  post SparePost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@map("spare_tickets")
+}
+
+model SpareClaim {
+  id        String   @id @default(cuid())
+  postId    String
+  userId    String
+  count     Int      @default(1)
+  createdAt DateTime @default(now())
+
+  post SparePost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, userId])
+  @@index([userId])
+  @@map("spare_claims")
+}
+
+model SpareReport {
+  id        String   @id @default(cuid())
+  postId    String
+  userId    String
+  reason    String
+  createdAt DateTime @default(now())
+
+  post SparePost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, userId])
+  @@map("spare_reports")
 }
