@@ -14,6 +14,7 @@ import { directRouter } from "./routes/direct";
 import { chatsRouter } from "./routes/chats";
 import { passesRouter } from "./routes/passes";
 import { clubsRouter } from "./routes/clubs";
+import { sparesRouter } from "./routes/spares";
 import { hostRouter } from "./routes/host";
 import { activityRouter } from "./routes/activity";
 import { adminRouter } from "./routes/admin";
@@ -60,6 +61,7 @@ export function createApp() {
   app.use("/chats", chatsRouter);
   app.use("/passes", passesRouter);
   app.use("/clubs", clubsRouter);
+  app.use("/spares", sparesRouter);
   app.use("/host", hostRouter);
   app.use("/activity", activityRouter);
   app.use("/admin", adminRouter);
