@@ -35,6 +35,8 @@ function plan(overrides: Partial<PlanRecord> = {}): PlanRecord {
     hostName: null,
     partyStyle: "open",
     privateLockable: false,
+    venue: null,
+    dietary: null,
     ...overrides,
   };
 }
@@ -262,5 +264,13 @@ describe("free times", () => {
     const picked = pickForYou([dinner, brunch, quiz], ["dining", "games"], null, ["weekend"]);
     expect(picked.map((p) => p.id)).toEqual(["brunch", "dinner", "quiz"]);
     expect(pickForYou([dinner, brunch, quiz], ["dining", "games"], null).map((p) => p.id)).toEqual(["dinner", "brunch", "quiz"]);
+  });
+});
+
+describe("menuCourses", () => {
+  it("splits a menu into one course per non-empty line", async () => {
+    const { menuCourses } = await import("./repository");
+    expect(menuCourses("Rasam\r\n\n  Paneer tikka  \nPhirni")).toEqual(["Rasam", "Paneer tikka", "Phirni"]);
+    expect(menuCourses(null)).toEqual([]);
   });
 });

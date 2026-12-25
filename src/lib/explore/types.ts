@@ -1,10 +1,18 @@
-import type { PlanAudience, PlanHostType, PlanMode } from "@prisma/client";
+import type { DietaryPreference, PlanAudience, PlanHostType, PlanMode } from "@prisma/client";
+
+/** The place a plan happens at, when it has a venue page. */
+export interface PlanVenueRef {
+  id: string;
+  name: string;
+  area: string | null;
+}
 
 /** Explore categories. Values are stable API identifiers. */
 export const PLAN_CATEGORIES = [
   "dining",
   "sports",
   "movies",
+  "art",
   "games",
   "music",
   "work",
@@ -58,6 +66,9 @@ export interface PlanRecord {
   partyStyle: PartyStyle;
   /** Whether a group may close the remaining seats (Weekly / Women-Led tables). */
   privateLockable: boolean;
+  venue: PlanVenueRef | null;
+  /** Food served. Null = not stated (or no food). */
+  dietary: DietaryPreference | null;
 }
 
 export type PartyStyle = "open" | "couple" | "solo";
@@ -115,6 +126,8 @@ export interface PlanCardDto {
   mode: PlanMode;
   hostName: string | null;
   party: PartyOptionsDto;
+  venue: PlanVenueRef | null;
+  dietary: DietaryPreference | null;
   /** The signed-in viewer hosts this plan: the app shows "You're hosting", not Book. */
   hostedByMe?: boolean;
 }

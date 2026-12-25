@@ -161,7 +161,7 @@ describe("Chats API", () => {
       expect(group.pass).toMatchObject({ seats: 2, checkedIn: false });
       expect(group.openSpots).toBe(2); // 6 seats − Asha's 2 − Ben − Chitra
       expect(group.icebreaker).toBe("Best biryani in town?");
-      expect(group.match).toMatchObject({ line: "2 of you are into Live music" });
+      expect(group.match).toMatchObject({ line: "2 of you are into live music" });
     });
   });
 

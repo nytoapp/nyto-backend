@@ -74,9 +74,9 @@ describe("createSpareSchema", () => {
     const r = createSpareSchema.safeParse({ kind: "SPORTS", title: "Cricket", venueName: "Gachibowli ground", startsAt: soon, spots: 2 });
     expect(r.success && r.data.pricePerSpot).toBe(0);
   });
-  it("treats dining without a price as split the bill", () => {
+  it("no longer takes table seats: those are hosted as a Dining plan", () => {
     const r = createSpareSchema.safeParse({ kind: "DINING", title: "Biryani", venueName: "Paradise", startsAt: soon, spots: 2 });
-    expect(r.success && r.data.pricePerSpot).toBeNull();
+    expect(r.success).toBe(false);
   });
 });
 

@@ -1,5 +1,6 @@
 import { MeetupRegistrationStatus, MeetupStatus } from "@prisma/client";
 import { AppError } from "../../middleware/errorHandler";
+import { mediaIdOf, ownsMedia } from "../media/media";
 import { prisma } from "../prisma";
 import { hostProfileFor } from "./hostPlan";
 
@@ -63,6 +64,7 @@ export async function hostedPlanDetail(opts: { userId: string; meetupId: string;
       seats: true,
       status: true,
       checkedInAt: true,
+      ticketSentAt: true,
       createdAt: true,
       user: { select: { firstName: true, verificationStatus: true } },
     },
@@ -75,6 +77,7 @@ export async function hostedPlanDetail(opts: { userId: string; meetupId: string;
     seats: r.seats,
     checkedIn: r.status === MeetupRegistrationStatus.ATTENDED,
     joinedAt: r.createdAt,
+    ticketSent: r.ticketSentAt !== null,
   }));
   return {
     plan: {
@@ -98,6 +101,59 @@ export async function hostedPlanDetail(opts: { userId: string; meetupId: string;
       checkedInSeats: guests.filter((g) => g.checkedIn).reduce((n, g) => n + g.seats, 0),
     },
   };
+}
+
+/**
+ * Send one guest their ticket (a movie seat, a match pass). The image goes
+ * into that guest's pass only; sending again replaces it. A short note in the
+ * plan chat tells them it has arrived, without showing the ticket itself.
+ */
+export async function hostSendTicket(opts: {
+  userId: string;
+  meetupId: string;
+  registrationId: string;
+  media: string;
+  now?: Date;
+}) {
+  const now = opts.now ?? new Date();
+  const plan = await ownedPlan(opts.userId, opts.meetupId);
+  if (plan.status === MeetupStatus.CANCELLED) throw new AppError("This plan was cancelled.", 409);
+  if (now.getTime() > plan.startsAt.getTime() + CHECK_IN_CLOSES_MS) throw new AppError("This plan has ended.", 409);
+  const mediaId = mediaIdOf(opts.media);
+  if (!mediaId || !(await ownsMedia(opts.userId, opts.media))) throw new AppError("Upload the ticket again.", 400);
+  const reg = await prisma.meetupRegistration.findFirst({
+    where: { id: opts.registrationId, meetupId: plan.id, status: { in: GOING } },
+    select: { id: true, ticketSentAt: true, user: { select: { firstName: true } } },
+  });
+  if (!reg) throw new AppError("That guest isn't on this plan.", 404);
+  const name = reg.user.firstName ?? "Guest";
+  await prisma.$transaction([
+    prisma.meetupRegistration.update({ where: { id: reg.id }, data: { ticketMediaId: mediaId, ticketSentAt: now } }),
+    prisma.meetupMessage.create({
+      data: {
+        meetupId: plan.id,
+        senderId: opts.userId,
+        body: reg.ticketSentAt
+          ? `🎟️ ${name}, I've sent you a new ticket. It's in your pass.`
+          : `🎟️ ${name}, your ticket is in your pass.`,
+      },
+    }),
+  ]);
+  return { registrationId: reg.id, firstName: name, replaced: reg.ticketSentAt !== null };
+}
+
+/** The ticket image for a plan, for the guest it was sent to or the host. */
+export async function ticketFor(opts: { userId: string; meetupId: string; registrationId?: string }) {
+  const reg = await prisma.meetupRegistration.findFirst({
+    where: opts.registrationId
+      ? { id: opts.registrationId, meetupId: opts.meetupId, meetup: { hostUserId: opts.userId } }
+      : { meetupId: opts.meetupId, userId: opts.userId, status: { in: GOING } },
+    select: { ticketMediaId: true },
+  });
+  if (!reg?.ticketMediaId) throw new AppError("No ticket yet", 404);
+  const media = await prisma.media.findUnique({ where: { id: reg.ticketMediaId }, select: { mime: true, data: true } });
+  if (!media) throw new AppError("No ticket yet", 404);
+  return media;
 }
 
 /**

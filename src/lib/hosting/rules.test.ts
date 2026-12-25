@@ -53,10 +53,15 @@ describe("checkHostPlan", () => {
     expect(fields(plan({ startsAt, endsAt: new Date(startsAt.getTime() + 13 * HOUR) }))).toEqual(["endsAt"]);
   });
 
-  it("allows posters for organizers only", () => {
+  it("lets every host add their own photo", () => {
     const p = plan({ spots: 20, coverImageUrl: "https://img.test/a.jpg" });
     expect(fields(p, "organizer")).toEqual([]);
-    expect(fields({ ...p, spots: 4 })).toEqual(["coverImageUrl"]);
+    expect(fields({ ...p, spots: 4 })).toEqual([]);
+  });
+
+  it("makes member dining tables split the bill", () => {
+    expect(fields(plan({ category: "dining", mode: PlanMode.SEATS, price: 500 }))).toContain("mode");
+    expect(fields(plan({ category: "dining", mode: PlanMode.SEATS, price: 500, spots: 20 }), "organizer")).toEqual([]);
   });
 
   it("caps how many plans a host has live", () => {

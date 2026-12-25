@@ -16,6 +16,7 @@ const BY_CATEGORY: Readonly<Record<PlanCategory, readonly string[]>> = {
     "cycling", "hiking", "climbing", "dance", "martial_arts", "f1",
     "road_trips", "backpacking", "mountains", "camping", "nature", "heritage_walks",
   ],
+  art: ["art", "photography", "museums", "design", "writing", "poetry"],
   movies: ["film", "telugu_cinema", "bollywood", "k_drama", "anime", "theatre", "standup"],
   music: ["music", "concerts", "indie", "hip_hop", "edm", "jazz", "classical", "carnatic", "karaoke", "djing", "vinyl"],
   games: ["gaming", "board_games", "chess", "cards", "quizzes", "escape_rooms", "puzzles", "trivia"],

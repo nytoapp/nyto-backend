@@ -1,4 +1,4 @@
-import { PlanMode } from "@prisma/client";
+import { type DietaryPreference, PlanMode } from "@prisma/client";
 import { PLAN_CATEGORIES, type PlanCategory } from "../explore/types";
 
 /**
@@ -26,7 +26,7 @@ export const TIER_LIMITS: Readonly<Record<HostTier, TierLimits>> = {
     maxPrice: 3000,
     maxLivePlans: 3,
     modes: [PlanMode.FIND_COMPANY, PlanMode.SEATS],
-    poster: false,
+    poster: true,
   },
   organizer: {
     minSpots: 15,
@@ -58,6 +58,7 @@ export interface HostPlanInput {
   spots: number;
   price: number;
   coverImageUrl?: string | null;
+  dietary?: DietaryPreference | null;
 }
 
 export interface RuleViolation {
@@ -84,6 +85,10 @@ export function checkHostPlan(
   }
   if (!limits.modes.includes(input.mode)) {
     out.push({ field: "mode", message: "This plan type isn't available to you yet." });
+  }
+  // A member can't know a restaurant's price per seat: their tables split the bill.
+  if (tier === "member" && input.category === "dining" && input.mode === PlanMode.SEATS) {
+    out.push({ field: "mode", message: "Member tables split the bill. Pick Split the bill." });
   }
   if (lead < MIN_LEAD_MS) {
     out.push({ field: "startsAt", message: "Pick a time at least 2 hours from now." });
@@ -119,6 +124,7 @@ export const DEFAULT_COVERS: Readonly<Record<PlanCategory, readonly string[]>> =
   dining: ["dining_supper", "dining_platter", "dining_cocktails"],
   sports: ["sports_badminton", "sports_stadium"],
   movies: ["movies_cinema", "movies_indie"],
+  art: ["art_studio"],
   games: ["board_games"],
   music: ["music_live"],
   work: ["work_cafe"],

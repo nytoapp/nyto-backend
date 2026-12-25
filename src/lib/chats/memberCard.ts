@@ -1,3 +1,4 @@
+import { asArea } from "../hyderabadAreas";
 import { publicUserBrief } from "../tableChat";
 
 /**
@@ -15,7 +16,13 @@ export type MemberCard = {
   oneLiner: string | null;
   /** e.g. "late 20s"; null without a birth date or outside 18–99. */
   ageRange: string | null;
+  /** Interest ids (catalogue keys), at most [MAX_CARD_INTERESTS]. */
+  interests: string[];
+  /** The area they call home ("Madhapur"); never an exact location. */
+  from: string | null;
 };
+
+export const MAX_CARD_INTERESTS = 6;
 
 export type MemberCardSource = {
   id: string;
@@ -25,6 +32,8 @@ export type MemberCardSource = {
   socialEnergy: string | null;
   tableOneLiner: string | null;
   verificationStatus: string;
+  interests: string[];
+  homeArea?: string | null;
 };
 
 /** Prisma select matching [MemberCardSource]; keep the two in step. */
@@ -36,6 +45,8 @@ export const memberCardSelect = {
   socialEnergy: true,
   tableOneLiner: true,
   verificationStatus: true,
+  interests: true,
+  homeArea: true,
 } as const;
 
 const ENERGY_LABELS: Record<string, string> = {
@@ -94,5 +105,7 @@ export function memberCard(user: MemberCardSource, now = new Date()): MemberCard
     energy: energyLabel(user.socialEnergy),
     oneLiner: cleanOneLiner(user.tableOneLiner),
     ageRange: ageRange(user.dateOfBirth, now),
+    interests: [...new Set(user.interests)].slice(0, MAX_CARD_INTERESTS),
+    from: asArea(user.homeArea),
   };
 }
