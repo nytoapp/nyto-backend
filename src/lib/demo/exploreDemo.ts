@@ -1,6 +1,8 @@
 import { membersGroupSlug } from "../hosting/hostPlan";
 import { LAUNCH_CITY } from "../hyderabadAreas";
 import {
+  DietaryPreference,
+  MenuPublishStatus,
   AuthProvider,
   BookingStatus,
   MeetupKind,
@@ -77,6 +79,32 @@ const VENUES = [
   { id: "demo-v-smash", name: "Smash Court Arena", address: "Hitech City Main Road", area: "Hitech City", lat: 17.4474, lng: 78.3762, hostedBy: VenueHostedBy.PARTNER, cover: "sports_badminton" },
 ] as const;
 
+/** Venue-page copy: what the place is, in one line each. */
+const VENUE_PROFILE: Record<string, { cuisine: string; about: string }> = {
+  "demo-v-olive": { cuisine: "Mediterranean · Courtyard dining", about: "A candlelit courtyard off Road 82, known for slow Mediterranean plates and long tables under the trees." },
+  "demo-v-glasshouse": { cuisine: "Modern Indian · Wood-fired", about: "A glass-walled kitchen in Banjara Hills cooking seasonal Indian plates over open fire. Hosts NYTO’s women-led tables." },
+  "demo-v-skydeck": { cuisine: "Rooftop turf · Craft brew", about: "Five-a-side turf on a Gachibowli rooftop, with a big screen and a brew bar for match nights." },
+  "demo-v-platinum": { cuisine: "Boutique cinema", about: "A 40-seat recliner cinema in Jubilee Hills with a lounge for chai after the film." },
+  "demo-v-courtyard": { cuisine: "Indie screening room", about: "Film Nagar’s small screening room for indie and world cinema, with a talk after every show." },
+  "demo-v-meeple": { cuisine: "Board game café", about: "Over 300 games on the shelf and a Game Master who teaches any rule in five minutes." },
+  "demo-v-terrace": { cuisine: "Rooftop lounge · Live music", about: "An open-air lounge on Road 45 with sunset acoustic sets and a vinyl corner." },
+  "demo-v-grind": { cuisine: "Specialty coffee", about: "A Madhapur roastery café where founders meet over pour-overs before work." },
+  "demo-v-smash": { cuisine: "Badminton courts", about: "Six wooden badminton courts off Hitech City Main Road, open from 6 AM." },
+};
+
+/** Menus served at the demo tables (one course per line). */
+const MENUS = [
+  {
+    id: "demo-menu-olive", venueId: "demo-v-olive", name: "Chef’s courtyard tasting", dietaryType: DietaryPreference.NON_VEGETARIAN, costPerHead: 1199,
+    description: "Mezze board — hummus, muhammara, warm pita\nGrilled chicken souvlaki or charred halloumi\nSaffron rice, roasted vegetables\nPistachio baklava with rose cream",
+  },
+  {
+    id: "demo-menu-glasshouse", venueId: "demo-v-glasshouse", name: "Wood-fired seasonal menu", dietaryType: DietaryPreference.VEGETARIAN,
+    costPerHead: 1099,
+    description: "Smoked tomato rasam with millet crisps\nFire-roasted paneer tikka, mint chutney\nWood-fired vegetable biryani, burani raita\nJaggery phirni with toasted almonds",
+  },
+] as const;
+
 const GROUPS = [
   { id: "demo-g-film", slug: "hyderabad-film-club", name: "Hyderabad Film Club", interests: ["movies"], description: "Curated indie screenings, director retrospectives and post-film Irani chai debates. Spoiler-free and warm to solo film lovers.", cover: "movies_indie", tagline: "Indie screenings and chai debates", update: "Wong Kar-wai week starts Friday. Seats open 48h before each screening.", verified: true },
   { id: "demo-g-skydeck", slug: "skydeck-sports-collective", name: "SkyDeck Sports Collective", interests: ["sports"], description: "4K rooftop screenings, reserved NYTO fan zones and match mixers with live half-time trivia.", cover: "sports_stadium", tagline: "Big matches, bigger crowds", update: "Fan zone for the derby is live. Bring your loudest jersey.", verified: true },
@@ -122,7 +150,7 @@ type MeetupSpec = {
 
 const MEETUPS: MeetupSpec[] = [
   {
-    id: "demo-m-indie-cinema", groupId: "demo-g-members", venueId: "demo-v-platinum", title: "Late-Night Indie Cinema & Espresso",
+    id: "demo-m-indie-cinema", groupId: "demo-g-members", venueId: "demo-v-platinum", title: "Indie Cinema & Espresso",
     subtitle: "Don’t want to go solo? Match first, then book seats next to each other in chat.", category: "movies",
     hostType: PlanHostType.MEMBER, audience: PlanAudience.SOLO, startsAt: (n) => todayAt(n, "21:30"),
     price: 0, capacity: 4, minGuests: 2, guests: 2, paymentNote: "Split tickets in chat",
@@ -183,7 +211,7 @@ const MEETUPS: MeetupSpec[] = [
   },
   {
     id: "demo-m-imax", groupId: "demo-g-film", venueId: "demo-v-platinum", title: "IMAX Sci-Fi Night",
-    subtitle: "A big-screen sci-fi re-release with a small group, then late-night chai.", category: "movies",
+    subtitle: "A big-screen sci-fi re-release with a small group, then chai and a long chat about it.", category: "movies",
     hostType: PlanHostType.COMMUNITY, audience: PlanAudience.OPEN, startsAt: (n) => nextWeekday(n, 6, "21:00", 7), opensBefore: 96,
     price: 450, capacity: 12, minGuests: 6, guests: 0, paymentNote: "Ticket included",
     cover: "movies_cinema", photos: [], inclusions: ["Premium IMAX seat", "Chai after the film"], arrival: "Collect tickets from the host at 8:40 PM.", dress: "Casual",
@@ -199,8 +227,17 @@ export async function refreshExploreDemo(prisma: PrismaClient, now = new Date())
     const data = {
       name: v.name, address: v.address, city, area: v.area, lat: v.lat, lng: v.lng,
       hostedBy: v.hostedBy, isActive: true, coverImageUrl: photo(v.cover),
+      cuisine: VENUE_PROFILE[v.id]?.cuisine ?? null, about: VENUE_PROFILE[v.id]?.about ?? null,
     };
     await prisma.venue.upsert({ where: { id: v.id }, create: { id: v.id, ...data }, update: data });
+  }
+
+  for (const m of MENUS) {
+    const data = {
+      venueId: m.venueId, name: m.name, description: m.description, dietaryType: m.dietaryType,
+      costPerHead: m.costPerHead, publishStatus: MenuPublishStatus.PUBLISHED,
+    };
+    await prisma.venueMenu.upsert({ where: { id: m.id }, create: { id: m.id, ...data }, update: data });
   }
 
   // Clubs are keyed by slug: reuse an existing club with the same slug.
@@ -247,6 +284,7 @@ export async function refreshExploreDemo(prisma: PrismaClient, now = new Date())
       priceTier: PriceTier.EVENING, seatPrice: t.price, capacity: t.capacity, minGuests: t.minGuests,
       paymentType: TablePaymentType.ALL_INCLUSIVE, status: TableStatus.OPEN,
       vibeCopy: t.vibe, inclusions: t.inclusions, arrivalNote: t.arrival, dressCode: t.dress,
+      menuId: MENUS.find((m) => m.venueId === t.venueId)?.id ?? null,
       coverImageUrl: photo(t.cover), photoUrls: t.photos.map(photo), icebreakers: [],
     };
     await prisma.supperTable.upsert({ where: { id: t.id }, create: { id: t.id, ...data }, update: data });

@@ -233,4 +233,56 @@ describe("Host & clubs API", () => {
       expect(items.some((i) => i.kind === "joined" && String(i.title).startsWith("Gopal"))).toBe(true);
     });
   });
+  it("sends one guest their ticket, privately, with a note in the plan chat", async () => {
+    if (!reachable) return;
+    const host = await makeUser("Tara");
+    const guest = await makeUser("Ravi");
+    const other = await makeUser("Usha");
+    const groupId = (await prisma.meetupGroup.findFirstOrThrow({ where: { slug: membersGroupSlug("Hyderabad") } })).id;
+    const plan = await prisma.meetup.create({
+      data: {
+        groupId,
+        kind: "FREE",
+        status: "PUBLISHED",
+        hostType: "MEMBER",
+        hostUserId: host.id,
+        title: "Ticket test",
+        publicLocation: "PVR Inorbit",
+        startsAt: new Date(Date.now() + 3 * HOUR),
+        capacity: 4,
+      },
+    });
+    // A tiny valid PNG, as the app would upload a ticket photo.
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    await withTestServer(async (base) => {
+      for (const u of [guest, other]) {
+        expect((await api(base, "POST", `/meetups/${plan.id}/registrations`, u.token, { seats: 1 })).status).toBeLessThan(300);
+      }
+      const reg = await prisma.meetupRegistration.findFirstOrThrow({ where: { meetupId: plan.id, userId: guest.id } });
+      const up = await api(base, "POST", "/media", host.token, { mime: "image/png", data: png });
+      expect(up.status).toBe(201);
+      const media = up.json.url as string;
+
+      // Someone else's upload can't be sent, and only the host may send.
+      const theirs = await api(base, "POST", "/media", guest.token, { mime: "image/png", data: png });
+      expect((await api(base, "POST", `/host/plans/${plan.id}/tickets`, host.token, { registrationId: reg.id, media: theirs.json.url })).status).toBe(400);
+      expect((await api(base, "POST", `/host/plans/${plan.id}/tickets`, guest.token, { registrationId: reg.id, media })).status).toBe(404);
+
+      const sent = await api(base, "POST", `/host/plans/${plan.id}/tickets`, host.token, { registrationId: reg.id, media });
+      expect(sent.status).toBe(201);
+      expect(sent.json).toMatchObject({ firstName: "Ravi", replaced: false });
+
+      expect((await api(base, "GET", `/meetups/${plan.id}/ticket`, guest.token)).status).toBe(200);
+      expect((await api(base, "GET", `/meetups/${plan.id}/ticket`, other.token)).status).toBe(404);
+      expect((await api(base, "GET", `/host/plans/${plan.id}/tickets/${reg.id}`, host.token)).status).toBe(200);
+
+      const detail = await api(base, "GET", `/host/plans/${plan.id}`, host.token);
+      const guests = detail.json.guests as Json[];
+      expect(guests.find((g) => g.registrationId === reg.id)!.ticketSent).toBe(true);
+      expect(guests.filter((g) => g.ticketSent).length).toBe(1);
+
+      const note = await prisma.meetupMessage.findFirstOrThrow({ where: { meetupId: plan.id }, orderBy: { createdAt: "desc" } });
+      expect(note.body).toBe("🎟️ Ravi, your ticket is in your pass.");
+    });
+  });
 });

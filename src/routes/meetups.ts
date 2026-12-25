@@ -1,3 +1,4 @@
+import { ticketFor } from "../lib/hosting/manage";
 import { publicUserBrief } from "../lib/tableChat";
 import { PAYMENT_REFUNDED_MESSAGE, settleRazorpayPayment } from "../lib/payments/settleRazorpayPayment";
 import { Router } from "express";
@@ -212,6 +213,16 @@ meetupsRouter.get("/", async (req: AuthedRequest, res, next) => {
       meetups.push(await serializeMeetupForUser(row.id, req.userId));
     }
     res.json({ ok: true, meetups });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** GET /meetups/:id/ticket — the ticket the host sent me, for my eyes only. */
+meetupsRouter.get("/:id/ticket", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const t = await ticketFor({ userId: req.userId!, meetupId: String(req.params.id) });
+    res.set("Cache-Control", "private, no-store").json({ ok: true, mime: t.mime, data: Buffer.from(t.data).toString("base64") });
   } catch (err) {
     next(err);
   }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ageOn, ageRange, energyLabel, memberCard } from "./memberCard";
 import { decideSayHi, hiStateFor } from "./sayHi";
-import { matchLine, sharedInterests } from "./groupDirectory";
+import { interestLabel, matchLine, sharedInterests } from "./groupDirectory";
 
 const NOW = new Date("2026-12-12T10:00:00Z");
 const born = (iso: string) => new Date(`${iso}T00:00:00Z`);
@@ -34,7 +34,7 @@ describe("ageRange", () => {
 });
 
 describe("memberCard", () => {
-  it("shows only what was agreed: first name, tick, energy, one-liner, range", () => {
+  it("shows only what was agreed: first name, tick, energy, one-liner, range, home area", () => {
     const card = memberCard(
       {
         id: "u1",
@@ -44,6 +44,7 @@ describe("memberCard", () => {
         socialEnergy: "extroverted",
         tableOneLiner: "  Will  trade   dessert for  stories  ",
         verificationStatus: "APPROVED",
+        interests: ["coffee", "padel", "coffee", "a", "b", "c", "d", "e"],
       },
       NOW,
     );
@@ -55,6 +56,8 @@ describe("memberCard", () => {
       energy: "Extrovert",
       oneLiner: "Will trade dessert for stories",
       ageRange: "late 20s",
+      interests: ["coffee", "padel", "a", "b", "c", "d"],
+      from: null,
     });
     expect(JSON.stringify(card)).not.toMatch(/Sharma|1998/);
   });
@@ -100,9 +103,15 @@ describe("shared interests", () => {
       { interests: ["Cooking"] },
     ]);
     expect(shared).toEqual([
-      { label: "Live music", count: 3 },
-      { label: "Padel", count: 2 },
+      { label: "live music", count: 3 },
+      { label: "padel", count: 2 },
     ]);
+  });
+
+  it("turns interest ids into words", () => {
+    expect(interestLabel("fine_dining")).toBe("fine dining");
+    expect(interestLabel("tea_coffee")).toBe("tea & coffee");
+    expect(sharedInterests([{ interests: ["street_food"] }, { interests: ["Street_Food"] }])[0].label).toBe("street food");
   });
 
   it("phrases the match line", () => {

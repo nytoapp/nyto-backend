@@ -1,4 +1,5 @@
 import {
+  DietaryPreference,
   MeetupStatus,
   NytoTableType,
   PlanAudience,
@@ -25,6 +26,7 @@ const MAX_INITIALS = 3;
 
 const tableInclude = {
   venue: true,
+  menu: { select: { name: true, description: true, dietaryType: true, costPerHead: true } },
   bookings: {
     select: {
       status: true,
@@ -85,6 +87,7 @@ function matchCategory(raw: string | null | undefined): PlanCategory | null {
   if (direct) return direct;
   if (/sport|fitness|\brun(s|ning)?\b|\bmatch|turf|padel|badminton|cricket|football|\bwalks?\b|hike|hiking|trek|cycl|yoga|outdoor/.test(s)) return "sports";
   if (/movie|\bfilms?\b|cinema|screening/.test(s)) return "movies";
+  if (/\barts?\b|paint|potter|gallery|sketch|craft|calligraph/.test(s)) return "art";
   if (/\bgames?\b|board ?game|trivia|quiz/.test(s)) return "games";
   if (/music|\bgigs?\b|vinyl|\blive\b|jam|karaoke/.test(s)) return "music";
   if (/\bwork|tech\b|founder|startup|cowork/.test(s)) return "work";
@@ -130,6 +133,8 @@ export function tableToPlan(t: TableRow, now = new Date()): PlanRecord {
     hostName: null,
     partyStyle: TABLE_PARTY_STYLE[t.tableType],
     privateLockable: t.tableType === NytoTableType.WEEKLY || t.tableType === NytoTableType.WOMEN_LED,
+    venue: { id: t.venue.id, name: t.venue.name, area: t.venue.area },
+    dietary: t.dietary ?? t.menu?.dietaryType ?? null,
   };
 }
 
@@ -170,6 +175,8 @@ export function meetupToPlan(m: MeetupRow): PlanRecord {
     hostName: m.hostType === PlanHostType.MEMBER ? (m.host?.firstName ?? null) : null,
     partyStyle: "open",
     privateLockable: false,
+    venue: m.venue ? { id: m.venue.id, name: m.venue.name, area: m.venue.area } : null,
+    dietary: m.dietary,
   };
 }
 
@@ -201,6 +208,19 @@ export interface PlanDetailExtras {
   dressCode: string | null;
   inclusions: string[];
   address: string | null;
+  menu: PlanMenu | null;
+}
+
+/** What is served, for the plan page. */
+export interface PlanMenu {
+  name: string | null;
+  courses: string[];
+  costPerHead: number | null;
+}
+
+/** Splits a menu description into courses: one per non-empty line. */
+export function menuCourses(description: string | null | undefined): string[] {
+  return (description ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 }
 
 export async function loadPlanDetail(
@@ -220,6 +240,9 @@ export async function loadPlanDetail(
         dressCode: t.dressCode,
         inclusions: t.inclusions,
         address: t.venue.address,
+        menu: t.menu
+          ? { name: t.menu.name, courses: menuCourses(t.menu.description), costPerHead: t.menu.costPerHead }
+          : null,
       },
     };
   }
@@ -235,10 +258,121 @@ export async function loadPlanDetail(
       inclusions: m.inclusions,
       // Exact location stays private until booking; show the public one.
       address: m.publicLocation,
+      menu: m.menuCourses.length ? { name: null, courses: m.menuCourses, costPerHead: null } : null,
     },
   };
 }
 
 function dedupe(urls: (string | null | undefined)[]): string[] {
   return [...new Set(urls.filter((u): u is string => Boolean(u)))];
+}
+
+/** Public venue page: who they are, what they serve, and what they host next. */
+export interface VenuePage {
+  id: string;
+  name: string;
+  area: string | null;
+  city: string;
+  address: string;
+  location: { lat: number; lng: number } | null;
+  about: string | null;
+  cuisine: string | null;
+  coverImageUrl: string | null;
+  photoUrls: string[];
+  /** NYTO curates it, or the venue runs its own plans. */
+  hostedBy: VenueHostedBy;
+  menus: { id: string; name: string; dietary: DietaryPreference; courses: string[]; costPerHead: number }[];
+  upcoming: PlanRecord[];
+  /** Plans already held here: social proof on the page. */
+  pastCount: number;
+}
+
+export async function loadVenuePage(id: string, now = new Date()): Promise<VenuePage | null> {
+  const venue = await prisma.venue.findFirst({ where: { id, isActive: true } });
+  if (!venue) return null;
+  const horizon = new Date(now.getTime() + HORIZON_DAYS * 86_400_000);
+  const window = { gt: now, lt: horizon };
+  const [tables, meetups, menus, pastTables, pastMeetups] = await Promise.all([
+    prisma.supperTable.findMany({ where: { venueId: id, status: { in: OPEN_FOR_SEATS }, startsAt: window }, include: tableInclude }),
+    prisma.meetup.findMany({ where: { venueId: id, status: MeetupStatus.PUBLISHED, startsAt: window }, include: meetupInclude }),
+    // Published menus, plus any menu an upcoming table already serves.
+    prisma.venueMenu.findMany({
+      where: {
+        venueId: id,
+        OR: [{ publishStatus: "PUBLISHED" }, { tables: { some: { startsAt: window, status: { in: OPEN_FOR_SEATS } } } }],
+      },
+      orderBy: { costPerHead: "asc" },
+      take: 6,
+    }),
+    prisma.supperTable.count({ where: { venueId: id, startsAt: { lte: now }, status: { not: "CANCELLED" } } }),
+    prisma.meetup.count({ where: { venueId: id, startsAt: { lte: now }, status: { in: [MeetupStatus.PUBLISHED, MeetupStatus.COMPLETED] } } }),
+  ]);
+  const upcoming = [...tables.map((t) => tableToPlan(t, now)), ...meetups.map(meetupToPlan)].sort(
+    (a, b) => a.startsAt.getTime() - b.startsAt.getTime(),
+  );
+  return {
+    id: venue.id,
+    name: venue.name,
+    area: venue.area,
+    city: venue.city,
+    address: venue.address,
+    location: venue.lat != null && venue.lng != null ? { lat: venue.lat, lng: venue.lng } : null,
+    about: venue.about,
+    cuisine: venue.cuisine,
+    coverImageUrl: venue.coverImageUrl,
+    photoUrls: dedupe([venue.coverImageUrl, ...venue.photoUrls]),
+    hostedBy: venue.hostedBy,
+    menus: menus.map((m) => ({
+      id: m.id,
+      name: m.name,
+      dietary: m.dietaryType,
+      courses: menuCourses(m.description),
+      costPerHead: m.costPerHead,
+    })),
+    upcoming,
+    pastCount: pastTables + pastMeetups,
+  };
+}
+
+/** A venue in the Clubs & venues directory. */
+export interface VenueSummary {
+  id: string;
+  name: string;
+  area: string | null;
+  cuisine: string | null;
+  coverImageUrl: string | null;
+  upcoming: number;
+}
+
+/** Active venues in a city, busiest first (most upcoming plans), then by name. */
+export async function listVenues(city: string, now = new Date()): Promise<VenueSummary[]> {
+  const horizon = new Date(now.getTime() + HORIZON_DAYS * 86_400_000);
+  const window = { gt: now, lt: horizon };
+  const venues = await prisma.venue.findMany({
+    where: { isActive: true, city: { equals: city, mode: "insensitive" } },
+    select: {
+      id: true,
+      name: true,
+      area: true,
+      cuisine: true,
+      coverImageUrl: true,
+      _count: {
+        select: {
+          tables: { where: { startsAt: window, status: { in: OPEN_FOR_SEATS } } },
+          meetups: { where: { startsAt: window, status: MeetupStatus.PUBLISHED } },
+        },
+      },
+    },
+    take: 100,
+  });
+  return venues
+    .map((v) => ({
+      id: v.id,
+      name: v.name,
+      area: v.area,
+      cuisine: v.cuisine,
+      coverImageUrl: v.coverImageUrl,
+      upcoming: v._count.tables + v._count.meetups,
+    }))
+    .sort((a, b) => b.upcoming - a.upcoming || a.name.localeCompare(b.name));
 }

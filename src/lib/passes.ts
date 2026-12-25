@@ -33,6 +33,8 @@ export type Pass = {
   /** Set once a cancelled pass has money coming back. */
   refund: { amount: number; done: boolean } | null;
   checkedIn: boolean;
+  /** Meetups only: the host has sent this guest a ticket. */
+  ticketSent?: boolean;
   /** Present while the pass can still be managed. */
   cancel: CancelTerms | null;
 };
@@ -130,6 +132,7 @@ export async function listPasses(me: string, now = new Date()) {
         amountPaid: true,
         checkInCode: true,
         checkedInAt: true,
+        ticketSentAt: true,
         payment: { select: { amount: true, refundAmount: true, status: true } },
         meetup: {
           select: {
@@ -239,6 +242,7 @@ export async function listPasses(me: string, now = new Date()) {
         paid,
         refund: refundOf(status, r.payment),
         checkedIn: r.checkedInAt !== null,
+        ticketSent: r.ticketSentAt !== null,
         cancel:
           status === "CONFIRMED"
             ? cancelTerms({ startsAt: m.startsAt, paid, now })

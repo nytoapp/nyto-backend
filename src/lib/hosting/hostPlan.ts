@@ -117,6 +117,8 @@ export async function publishHostedPlan(opts: {
         minGuests: minGuestsFor(input.spots),
         ticketAmount: input.price,
         coverImageUrl,
+        // Only dining says what is served.
+        dietary: input.category === "dining" ? (input.dietary ?? null) : null,
       },
       select: { id: true, title: true, startsAt: true, mode: true },
     });

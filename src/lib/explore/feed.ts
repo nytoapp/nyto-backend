@@ -22,6 +22,7 @@ const CATEGORY_WORDS: Readonly<Record<PlanCategory, string>> = {
   dining: "dining dinner supper lunch brunch food table",
   sports: "sports game match play fitness outdoors",
   movies: "movies movie cinema film screening show",
+  art: "art arts painting pottery workshop gallery sketching craft",
   games: "games board games gaming quiz",
   music: "music live gig concert",
   work: "work networking founders builders talk",
@@ -190,6 +191,8 @@ export function toCardDto(plan: PlanRecord): PlanCardDto {
     community: plan.community,
     mode: plan.mode,
     hostName: plan.hostName,
+    venue: plan.venue,
+    dietary: plan.dietary,
     party: partyOptions(plan),
   };
 }

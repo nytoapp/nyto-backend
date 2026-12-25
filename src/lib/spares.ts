@@ -4,16 +4,16 @@ import { prisma } from "./prisma";
 import { AppError } from "../middleware/errorHandler";
 
 /**
- * Spare spots: a spare movie ticket, an open place in a game, seats at a
- * table. Posting and claiming are free on NYTO; any price is paid to the
- * poster directly, and a movie ticket can never ask more than its printed
- * price (no scalping).
+ * Spare spots: a spare movie ticket or an open place in a game. Posting and
+ * claiming are free on NYTO. A movie ticket is passed on free or at exactly
+ * its printed price, never more (no scalping). Seats at a table are hosted
+ * as a Dining plan instead.
  */
 
-/** Claims close this long before the start, so nobody races to a show. */
-export const CLAIM_CLOSES_BEFORE_MS = 15 * 60_000;
-/** A new post needs at least this long before the start. */
-export const POST_CLOSES_BEFORE_MS = 30 * 60_000;
+/** Claims stay open right up to the start: last-minute spares are the point. */
+export const CLAIM_CLOSES_BEFORE_MS = 0;
+/** A post just has to be for something that hasn't started. */
+export const POST_CLOSES_BEFORE_MS = 0;
 /** The ticket image unlocks for the claimer this long before the start. */
 export const TICKET_UNLOCKS_BEFORE_MS = 60 * 60_000;
 /** Open posts one member may have at a time. */
@@ -128,7 +128,6 @@ export const createSpareSchema = z.discriminatedUnion("kind", [
     ticketMime: z.enum(TICKET_MIMES).optional(),
   }),
   base.extend({ kind: z.literal("SPORTS"), pricePerSpot: z.number().int().min(0).max(5000).default(0) }),
-  base.extend({ kind: z.literal("DINING"), pricePerSpot: z.number().int().min(0).max(10000).nullable().default(null) }),
 ]);
 
 export type CreateSpareInput = z.infer<typeof createSpareSchema>;
@@ -276,8 +275,8 @@ export async function createSpare(posterId: string, input: CreateSpareInput, now
   if (poster.verificationStatus !== "APPROVED") {
     throw new AppError("Verify your identity first. Only verified members can post spare spots.", 403);
   }
-  if (input.startsAt.getTime() - now.getTime() < POST_CLOSES_BEFORE_MS) {
-    throw new AppError("Post at least 30 minutes before it starts, so someone can get there.");
+  if (input.startsAt.getTime() - now.getTime() <= POST_CLOSES_BEFORE_MS) {
+    throw new AppError("That time has passed. Pick when it starts.");
   }
   if (input.startsAt.getTime() - now.getTime() > 30 * 24 * 60 * 60_000) {
     throw new AppError("Spare spots can be up to 30 days ahead.");
@@ -286,8 +285,9 @@ export async function createSpare(posterId: string, input: CreateSpareInput, now
 
   let ticket: { data: Buffer; mime: string } | null = null;
   if (input.kind === "MOVIE") {
-    if (input.pricePerSpot > input.faceValue) {
-      throw new AppError(`Ask ₹${input.faceValue} or less: NYTO doesn’t allow selling tickets above their price.`);
+    // Free, or exactly the printed price: never more, and no haggling.
+    if (input.pricePerSpot !== 0 && input.pricePerSpot !== input.faceValue) {
+      throw new AppError(`A ticket goes free or at its printed price of ₹${input.faceValue}.`);
     }
     if (input.ticketImage) {
       if (!input.ticketMime) throw new AppError("The ticket image type is missing.");
@@ -334,7 +334,7 @@ export async function claimSpare(postId: string, userId: string, count: number, 
       });
       if (!post || post.status === SpareStatus.CANCELLED) throw new AppError("This spare spot was taken down.", 404);
       if (post.posterId === userId) throw new AppError("That’s your own post.");
-      if (post.startsAt.getTime() - now.getTime() < CLAIM_CLOSES_BEFORE_MS) throw new AppError("Too close to the start to claim now.");
+      if (post.startsAt.getTime() - now.getTime() <= CLAIM_CLOSES_BEFORE_MS) throw new AppError("This has already started.");
       const blocked = await tx.userBlock.findFirst({
         where: {
           OR: [

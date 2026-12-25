@@ -136,6 +136,8 @@ export function publicUser(user: User) {
     socialEnergy: user.socialEnergy,
     conversationStyle: user.conversationStyle,
     tableOneLiner: user.tableOneLiner,
+    avatarUrl: user.avatarUrl,
+    homeArea: user.homeArea,
     datingIntent: user.datingIntent,
     interests: user.interests,
     intents: user.intents,

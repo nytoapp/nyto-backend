@@ -205,6 +205,11 @@ model User {
   authProvider       AuthProvider
   /// Platform privilege. Default consumer; elevated only via admin tooling/seed.
   role               UserRole           @default(USER)
+  /// Profile photo: a media:// id from /media uploads.
+  avatarUrl          String?
+  /// The Hyderabad area a member calls home. Shown to their group as
+  /// "From Madhapur", never as an exact location.
+  homeArea           String?
   firstName          String?
   fullName           String             @default("")
   dateOfBirth        DateTime?
@@ -355,6 +360,10 @@ model Venue {
   coverImageUrl String?
   /// Additional venue photos for the detail gallery.
   photoUrls     String[]      @default([])
+  /// Short public description for the venue page.
+  about         String?
+  /// Cuisine or kind of place, e.g. Modern Indian or Board game cafe.
+  cuisine       String?
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
 
@@ -473,7 +482,7 @@ model VenueMenu {
 
 /// A scheduled table night (up to 6 seats).
 model SupperTable {
-  id               String           @id @default(cuid())
+  id               String             @id @default(cuid())
   venueId          String
   menuId           String?
   startsAt         DateTime
@@ -481,13 +490,13 @@ model SupperTable {
   bookingOpensAt   DateTime
   priceTier        PriceTier
   seatPrice        Int
-  tableType        NytoTableType    @default(WEEKLY)
-  paymentType      TablePaymentType @default(ALL_INCLUSIVE)
-  status           TableStatus      @default(OPEN)
-  genderPreference GenderPreference @default(BALANCED)
-  capacity         Int              @default(6)
+  tableType        NytoTableType      @default(WEEKLY)
+  paymentType      TablePaymentType   @default(ALL_INCLUSIVE)
+  status           TableStatus        @default(OPEN)
+  genderPreference GenderPreference   @default(BALANCED)
+  capacity         Int                @default(6)
   vibeCopy         String?
-  inclusions       String[]         @default([])
+  inclusions       String[]           @default([])
   reviewedBy       String?
   reviewedAt       DateTime?
   revealedAt       DateTime?
@@ -495,13 +504,15 @@ model SupperTable {
   /// Explore presentation. Title falls back to venue + table type when null.
   title            String?
   coverImageUrl    String?
-  photoUrls        String[]         @default([])
+  photoUrls        String[]           @default([])
   arrivalNote      String?
   dressCode        String?
+  /// Food on this table. Null = take it from the linked menu.
+  dietary          DietaryPreference?
   /// Seats that must be filled for the table to run (low-crowd protection).
-  minGuests        Int              @default(4)
-  createdAt        DateTime         @default(now())
-  updatedAt        DateTime         @updatedAt
+  minGuests        Int                @default(4)
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
 
   venue             Venue              @relation(fields: [venueId], references: [id])
   menu              VenueMenu?         @relation(fields: [menuId], references: [id])
@@ -794,43 +805,47 @@ model MeetupGroupMember {
 }
 
 model Meetup {
-  id             String       @id @default(cuid())
+  id             String             @id @default(cuid())
   groupId        String
   kind           MeetupKind
-  status         MeetupStatus @default(DRAFT)
+  status         MeetupStatus       @default(DRAFT)
   title          String
   description    String?
   category       String?
   startsAt       DateTime
   endsAt         DateTime?
-  capacity       Int          @default(30)
+  capacity       Int                @default(30)
   publicLocation String
   exactLocation  String?
   venueId        String?
   hostUserId     String?
   hostLabel      String?
   /// Ticket base amount in INR (before GST). 0 for FREE.
-  ticketAmount   Int          @default(0)
-  currency       String       @default("INR")
+  ticketAmount   Int                @default(0)
+  currency       String             @default("INR")
   /// Explore presentation and rules.
   subtitle       String?
   coverImageUrl  String?
-  photoUrls      String[]     @default([])
+  photoUrls      String[]           @default([])
   arrivalNote    String?
   dressCode      String?
-  inclusions     String[]     @default([])
+  inclusions     String[]           @default([])
+  /// Food served, when the plan involves food. Null = not stated.
+  dietary        DietaryPreference?
+  /// Courses or dishes, one per line, for the plan page.
+  menuCourses    String[]           @default([])
   /// Short billing line, e.g. "Cover + 1 drink".
   paymentNote    String?
-  minGuests      Int          @default(2)
-  hostType       PlanHostType @default(COMMUNITY)
-  audience       PlanAudience @default(OPEN)
-  mode           PlanMode     @default(SEATS)
+  minGuests      Int                @default(2)
+  hostType       PlanHostType       @default(COMMUNITY)
+  audience       PlanAudience       @default(OPEN)
+  mode           PlanMode           @default(SEATS)
   /// Neighbourhood for plans with no linked venue (member-hosted plans).
   area           String?
   /// When registration opens. Null = open as soon as published.
   bookingOpensAt DateTime?
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
 
   group         MeetupGroup          @relation(fields: [groupId], references: [id], onDelete: Restrict)
   venue         Venue?               @relation(fields: [venueId], references: [id], onDelete: SetNull)
@@ -863,6 +878,10 @@ model MeetupRegistration {
   gstAmount      Int?
   totalAmount    Int?
   checkInCode    String?                  @unique
+  /// Media id of the ticket the host sent this guest (a movie seat, say).
+  /// Served only to this guest and the host, never through the public route.
+  ticketMediaId  String?
+  ticketSentAt   DateTime?
   paidAt         DateTime?
   checkedInAt    DateTime?
   cancelledAt    DateTime?
@@ -1011,4 +1030,17 @@ model SpareReport {
 
   @@unique([postId, userId])
   @@map("spare_reports")
+}
+
+/// A photo a member uploaded (plan cover, profile picture). Served at
+/// GET /media/:id; stored here so there is no separate file host to pay for.
+model Media {
+  id        String   @id @default(cuid())
+  ownerId   String
+  mime      String
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  @@index([ownerId, createdAt])
+  @@map("media")
 }

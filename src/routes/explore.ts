@@ -6,7 +6,7 @@ import { PlanAudience, PlanHostType } from "@prisma/client";
 import { Router } from "express";
 import { z } from "zod";
 import { buildExploreFeed, markHostedByViewer, toCardDto } from "../lib/explore/feed";
-import { loadExplorePlans, loadPlanDetail } from "../lib/explore/repository";
+import { loadExplorePlans, loadPlanDetail, listVenues, loadVenuePage } from "../lib/explore/repository";
 import { PLAN_CATEGORIES } from "../lib/explore/types";
 import { LAUNCH_CITY } from "../lib/hyderabadAreas";
 import { optionalAuth, type AuthedRequest } from "../middleware/auth";
@@ -103,6 +103,42 @@ exploreRouter.get("/plans/:source/:id", async (req, res, next) => {
         : 0,
     ]);
     res.json({ ...toCardDto(found.plan), ...found.extras, myPass, hostedByMe: hosted > 0 });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** GET /explore/venues — the venue directory for Clubs & venues. */
+exploreRouter.get("/venues", async (req, res, next) => {
+  try {
+    const city = typeof req.query.city === "string" && req.query.city.trim() ? req.query.city.trim() : "Hyderabad";
+    res.json({ ok: true, venues: await listVenues(city) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** GET /explore/venues/:id — a venue's public page: about, menus and upcoming plans. */
+exploreRouter.get("/venues/:id", async (req, res, next) => {
+  try {
+    const id = String(req.params.id ?? "").trim();
+    if (!id || id.length > 64) throw new AppError("Unknown place", 404);
+    const page = await loadVenuePage(id);
+    if (!page) throw new AppError("This place isn’t on NYTO right now", 404);
+    const viewer = (req as AuthedRequest).userId;
+    const meetupIds = page.upcoming.filter((p) => p.source === "meetup").map((p) => p.id);
+    const hosted =
+      viewer && meetupIds.length
+        ? new Set(
+            (await prisma.meetup.findMany({ where: { hostUserId: viewer, id: { in: meetupIds } }, select: { id: true } })).map(
+              (m) => m.id,
+            ),
+          )
+        : new Set<string>();
+    res.json({
+      ...page,
+      upcoming: page.upcoming.map((p) => ({ ...toCardDto(p), hostedByMe: p.source === "meetup" && hosted.has(p.id) })),
+    });
   } catch (err) {
     next(err);
   }

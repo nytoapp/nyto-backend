@@ -1,4 +1,5 @@
 import { tidyName } from "../lib/profile/tidyName";
+import { ownsMedia } from "../lib/media/media";
 import { deleteAccount } from "../lib/account/deleteAccount";
 import { Router, type Request, type Response } from "express";
 import { OtpChannel } from "@prisma/client";
@@ -31,6 +32,7 @@ import {
 import { requireAuth, type AuthedRequest } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
 import { FREE_TIMES, PROFILE_INTENTS } from "../lib/profileIntents";
+import { HYDERABAD_AREAS } from "../lib/hyderabadAreas";
 import {
   authProviderLimiter,
   otpRequestLimiter,
@@ -83,7 +85,14 @@ const profileSchema = z.object({
   dateOfBirth: z.string().min(1).optional(),
   socialEnergy: z.enum(["introverted", "ambiverted", "extroverted"]).optional(),
   conversationStyle: z.enum(["calm", "mixed", "lively"]).optional(),
-  tableOneLiner: z.string().trim().min(2).max(80).optional(),
+  // Status line everyone sees. "" or null clears it; otherwise 2–80 characters.
+  // A photo uploaded through /media, or null to remove it.
+  avatarUrl: z.union([z.string().regex(/^media:\/\/[a-z0-9]{10,40}$/), z.null()]).optional(),
+  homeArea: z.union([z.enum(HYDERABAD_AREAS), z.null()]).optional(),
+  tableOneLiner: z
+    .union([z.string().trim().max(80), z.null()])
+    .optional()
+    .refine((v) => v == null || v.length === 0 || v.length >= 2, "Write at least 2 characters"),
   datingIntent: z.enum(["women", "men", "open"]).optional(),
   interests: z.array(z.string().trim().min(1)).max(20).optional(),
   freeTimes: z
@@ -376,7 +385,9 @@ authRouter.patch(
         isAgeVerified?: boolean;
         socialEnergy?: string;
         conversationStyle?: string;
-        tableOneLiner?: string;
+        tableOneLiner?: string | null;
+        avatarUrl?: string | null;
+        homeArea?: string | null;
         datingIntent?: string;
         interests?: string[];
         intents?: string[];
@@ -390,7 +401,14 @@ authRouter.patch(
       if (body.gender) data.gender = body.gender;
       if (body.socialEnergy) data.socialEnergy = body.socialEnergy;
       if (body.conversationStyle) data.conversationStyle = body.conversationStyle;
-      if (body.tableOneLiner) data.tableOneLiner = body.tableOneLiner;
+      if (body.homeArea !== undefined) data.homeArea = body.homeArea;
+      if (body.tableOneLiner !== undefined) data.tableOneLiner = body.tableOneLiner || null;
+      if (body.avatarUrl !== undefined) {
+        if (body.avatarUrl && !(await ownsMedia(req.userId!, body.avatarUrl))) {
+          throw new AppError("Upload that photo again.", 400);
+        }
+        data.avatarUrl = body.avatarUrl;
+      }
       if (body.datingIntent) data.datingIntent = body.datingIntent;
       if (body.interests) data.interests = body.interests;
       if (body.intents) data.intents = body.intents;

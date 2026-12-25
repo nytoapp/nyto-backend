@@ -1,3 +1,4 @@
+import { kmBetweenAreas } from "../hyderabadAreas";
 import { prisma } from "../prisma";
 import { AppError } from "../../middleware/errorHandler";
 import { categoryFrom } from "../explore/repository";
@@ -184,6 +185,8 @@ export type RosterMember = MemberCard & {
   hi: HiState;
   /** The private chat, once there is one to open. */
   threadId: string | null;
+  /** Rough km from their home area to the plan's area; null when unknown. */
+  kmAway: number | null;
 };
 
 export type GroupDetail = {
@@ -206,6 +209,11 @@ const DEFAULT_ICEBREAKERS: Record<PlanCategory, string[]> = {
     "What's one dish you'd cross the city for?",
     "Best meal you've had this year, and who were you with?",
     "Street food or fine dining, and defend it.",
+  ],
+  art: [
+    "What did you last make with your hands?",
+    "A painting, song or building that stopped you in your tracks?",
+    "Messy and free, or neat and careful: how do you create?",
   ],
   sports: [
     "Which game do you play just for fun?",
@@ -242,6 +250,14 @@ function pickForToday<T>(items: readonly T[], seed: string, now: Date): T {
   return items[Math.abs(hash) % items.length]!;
 }
 
+const INTEREST_WORDS: Record<string, string> = { tea_coffee: "tea & coffee", diy: "DIY", ai: "AI" };
+
+/** How an interest id reads in a sentence: "fine_dining" → "fine dining". */
+export function interestLabel(raw: string): string {
+  const key = raw.trim().toLowerCase();
+  return INTEREST_WORDS[key] ?? key.replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+}
+
 /** Interests shared by two or more members, most shared first. */
 export function sharedInterests(
   members: Array<{ interests: string[] }>,
@@ -257,7 +273,7 @@ export function sharedInterests(
       seen.add(key);
       const hit = counts.get(key);
       if (hit) hit.count += 1;
-      else counts.set(key, { label, count: 1 });
+      else counts.set(key, { label: interestLabel(label), count: 1 });
     }
   }
   return [...counts.values()]
@@ -282,6 +298,8 @@ export async function groupDetail(ref: GroupRef, me: string, now = new Date()): 
     memberIds: string[];
     hostId: string | null;
     icebreakers: string[];
+    /** The plan's area, for how far each member travels. */
+    area: string | null;
   };
 
   let base: Base;
@@ -316,6 +334,7 @@ export async function groupDetail(ref: GroupRef, me: string, now = new Date()): 
       memberIds: t.members.map((m) => m.userId),
       hostId: null,
       icebreakers: t.icebreakers,
+      area: t.venue.area,
     };
   } else {
     const m = await prisma.meetup.findUnique({
@@ -330,6 +349,7 @@ export async function groupDetail(ref: GroupRef, me: string, now = new Date()): 
         status: true,
         capacity: true,
         publicLocation: true,
+        area: true,
         hostUserId: true,
         venue: { select: { name: true, area: true, coverImageUrl: true } },
         registrations: {
@@ -357,6 +377,7 @@ export async function groupDetail(ref: GroupRef, me: string, now = new Date()): 
       memberIds: ids,
       hostId: m.hostUserId,
       icebreakers: [],
+      area: m.area ?? m.venue?.area ?? null,
     };
   }
 
@@ -394,8 +415,10 @@ export async function groupDetail(ref: GroupRef, me: string, now = new Date()): 
     .map((id) => {
       const thread = threadWith.get(id);
       const hi = id === me ? "none" : hiStateFor(thread, me);
+      const card = memberCard(byId.get(id)!, now);
       return {
-        ...memberCard(byId.get(id)!, now),
+        ...card,
+        kmAway: kmBetweenAreas(card.from, base.area),
         isYou: id === me,
         isHost: id === base.hostId,
         guests: Math.max((seats.seats.get(id) ?? 1) - 1, 0),

@@ -101,6 +101,8 @@ const envSchema = z.object({
 
   // ── Payments (Razorpay) ─────────────────────────────────────────────────
   /** Test or live Key Id from Razorpay Dashboard → API Keys. */
+  // Free TMDB key: lists the films now showing in India for the Movies host flow.
+  TMDB_API_KEY: optionalString,
   RAZORPAY_KEY_ID: optionalString,
   /** Never ship to the mobile app — server only. */
   RAZORPAY_KEY_SECRET: optionalString,
