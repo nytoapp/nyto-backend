@@ -86,7 +86,7 @@ export function assertBookingAllowed(input: BookingRuleInput): void {
 
   if (type === NytoTableType.WOMEN_LED) {
     if (classifyGender(input.userGender) !== "WOMAN") {
-      throw new Error("Women-Led tables are for verified women only");
+      throw new Error("This is a women-led table, open to women only.");
     }
   }
 
