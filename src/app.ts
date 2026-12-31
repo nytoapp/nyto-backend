@@ -23,6 +23,7 @@ import { adminRouter } from "./routes/admin";
 import { venueRouter } from "./routes/venuePortal";
 import { locationsRouter } from "./routes/locations";
 import { hostApplicationsRouter } from "./routes/hostApplications";
+import { websiteApplicationsRouter } from "./routes/websiteApplications";
 import { supportRouter } from "./routes/support";
 import { meetupsRouter } from "./routes/meetups";
 import { exploreRouter } from "./routes/explore";
@@ -75,6 +76,7 @@ export function createApp() {
   app.use("/venue", venueRouter);
   app.use("/locations", locationsRouter);
   app.use("/host-applications", hostApplicationsRouter);
+  app.use("/website/applications", websiteApplicationsRouter);
   app.use("/support", supportRouter);
 
   app.use(notFound);
