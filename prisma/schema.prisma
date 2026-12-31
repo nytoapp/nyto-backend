@@ -1044,3 +1044,49 @@ model Media {
   @@index([ownerId, createdAt])
   @@map("media")
 }
+
+/// Who is applying from the public website.
+enum WebsiteApplicantRole {
+  GUEST
+  HOST
+  VENUE
+  ARENA
+  SPORTS_ORGANISER
+  CLUB
+  NGO
+  CREATOR
+}
+
+enum WebsiteApplicationStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  DECLINED
+}
+
+/// A Founding Circle application sent from the website. Anonymous by design:
+/// visitors have no app account yet. NYTO reviews each one by hand.
+model WebsiteApplication {
+  id              String                   @id @default(cuid())
+  role            WebsiteApplicantRole
+  status          WebsiteApplicationStatus @default(NEW)
+  name            String
+  phone           String
+  email           String?
+  area            String?
+  /// Venue, club, organisation or creator handle, depending on the role.
+  organisation    String?
+  instagram       String?
+  /// What they want to do on NYTO, in their own words.
+  message         String?
+  /// Role-specific answers (venue type, capacity, sport, audience size...).
+  details         Json?
+  whatsappConsent Boolean                  @default(false)
+  source          String?
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
+
+  @@index([status, createdAt])
+  @@index([role, createdAt])
+  @@index([phone])
+}

@@ -210,7 +210,7 @@ const MEETUPS: MeetupSpec[] = [
     cover: "sports_badminton", photos: [], inclusions: ["90 minutes of court time", "Feather shuttles"], arrival: "Arrive 10 minutes early to warm up.", dress: "Non-marking shoes",
   },
   {
-    id: "demo-m-imax", groupId: "demo-g-film", venueId: "demo-v-platinum", title: "IMAX Sci-Fi Night",
+    id: "demo-m-imax", groupId: "demo-g-film", venueId: "demo-v-platinum", title: "IMAX Sci-Fi Re-release",
     subtitle: "A big-screen sci-fi re-release with a small group, then chai and a long chat about it.", category: "movies",
     hostType: PlanHostType.COMMUNITY, audience: PlanAudience.OPEN, startsAt: (n) => nextWeekday(n, 6, "21:00", 7), opensBefore: 96,
     price: 450, capacity: 12, minGuests: 6, guests: 0, paymentNote: "Ticket included",
